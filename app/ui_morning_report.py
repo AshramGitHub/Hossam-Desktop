@@ -8,7 +8,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea, QTableWidget, QVBoxLayout, QWidget)
+                               QLineEdit, QPushButton, QScrollArea, QStackedWidget, QTableWidget, QVBoxLayout, QWidget)
 
 from . import morning_report as mr, textutil, ui_table
 from .ui import (SegmentBar, _state_get, _state_set, ask, busy_cursor, info, make_button, make_card,
@@ -361,36 +361,58 @@ class MorningReportView(QWidget):
         cl.addWidget(self.only_delayed)
         cl.addWidget(self.search)
 
-        # ---- 4) الجدول الرئيسي للجهات (عرض 100% كامل وارتفاع تلقائي مريح)
+        # ---- 4) جداول الجهات (جدول مستقل لكل تبويب بلا أي أعمدة مخفية أو فراغات، مع حفظ ترتيب وعرض الأعمدة لكل تبويب)
         self.main_card = make_card()
         ml = QVBoxLayout(self.main_card); ml.setContentsMargins(12, 10, 12, 10); ml.setSpacing(6)
         m_head = QHBoxLayout()
         self.main_title = QLabel("📋  بيان الجهات")
         self.main_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f2547;")
+        hint_cols = QLabel("اسحب عنوان أي عمود لتغيير مكانه أو حافته لتغيير عرضه (يُحفظ تلقائيًا)")
+        hint_cols.setStyleSheet("color: #64748b; font-size: 11.5px;")
         btn_jump = make_button("⬇  الانتقال للتفاصيل", self._scroll_to_details, "gray")
-        m_head.addWidget(self.main_title, 1); m_head.addWidget(btn_jump)
+        m_head.addWidget(self.main_title)
+        m_head.addWidget(hint_cols, 1)
+        m_head.addWidget(btn_jump)
         ml.addLayout(m_head)
 
         table_qss = (
-            "QTableWidget { border: none; background: #ffffff; selection-background-color: #dbeafe; selection-color: #0f172a; }"
-            "QTableWidget::item { border-bottom: 1px solid #f1f5f9; padding: 4px 6px; }"
-            "QHeaderView::section { background: #f1f5f9; color: #0f2547; font-weight: bold; border: none; "
-            "border-bottom: 2px solid #cbd5e1; padding: 7px 6px; font-size: 12.5px; }"
+            "QTableWidget { border: 1px solid #e2e8f0; border-radius: 6px; background: #ffffff; "
+            "selection-background-color: #dbeafe; selection-color: #0f172a; gridline-color: #f1f5f9; }"
+            "QTableWidget::item { border-bottom: 1px solid #e2e8f0; border-left: 1px solid #f1f5f9; padding: 4px 6px; }"
+            "QHeaderView::section { background: #16315c; color: #ffffff; font-weight: bold; border: none; "
+            "border-left: 1px solid rgba(255,255,255,0.18); border-bottom: 2px solid #d4a017; "
+            "padding: 7px 6px; font-size: 12.5px; }"
+            "QHeaderView::section:hover { background: #1e4278; }"
         )
-        self.table = QTableWidget(0, 8)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setAlternatingRowColors(False); self.table.setShowGrid(False)
-        self.table.verticalHeader().setVisible(False); self.table.verticalHeader().setDefaultSectionSize(36)
-        self.table.setStyleSheet(table_qss)
-        self.table.itemSelectionChanged.connect(self._render_details)
-        self._table_ctrl = ui_table.configure_table(
-            self.table, "morning_report_main_v3",
-            {0: 46, 1: 260, 2: 160, 3: 90, 4: 86, 5: 86, 6: 96, 7: 86},
-            sortable=True, default_sort=None, stretch_last=False, min_width=40, fit_width=True,
-        )
-        ml.addWidget(self.table)
+        self.table_stack = QStackedWidget()
+        self._tables: dict[str, QTableWidget] = {}
+        self._table_ctrls: dict[str, object] = {}
+        for gtype, _gtitle, one_label in mr.GROUPS:
+            has_branch = gtype in ("department", "person")
+            headers = (["#", one_label, "الفرع", "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"]
+                       if has_branch else
+                       ["#", one_label, "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"])
+            widths = ({0: 46, 1: 230, 2: 155, 3: 88, 4: 84, 5: 84, 6: 94, 7: 84}
+                      if has_branch else
+                      {0: 46, 1: 310, 2: 96, 3: 92, 4: 92, 5: 102, 6: 92})
+            tbl = QTableWidget(0, len(headers))
+            tbl.setHorizontalHeaderLabels(headers)
+            tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            tbl.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+            tbl.setAlternatingRowColors(False); tbl.setShowGrid(False)
+            tbl.verticalHeader().setVisible(False); tbl.verticalHeader().setDefaultSectionSize(36)
+            tbl.setStyleSheet(table_qss)
+            tbl.itemSelectionChanged.connect(self._render_details)
+            ctrl = ui_table.configure_table(
+                tbl, f"morning_main_{gtype}_v4", widths,
+                sortable=True, default_sort=None, stretch_last=False, min_width=40, fit_width=True,
+            )
+            self._tables[gtype] = tbl
+            self._table_ctrls[gtype] = ctrl
+            self.table_stack.addWidget(tbl)
+        self.table = self._tables["branch"]
+        ml.addWidget(self.table_stack)
 
         # ---- 5) بطاقة تفاصيل الجهة المختارة (أسفلها مباشرة بعرض 100% كامل وانسيابي)
         self.det_card = make_card()
@@ -413,8 +435,8 @@ class MorningReportView(QWidget):
         self.detail_table.setStyleSheet(table_qss)
         self.detail_table.cellDoubleClicked.connect(self._open_detail_row)
         self._detail_ctrl = ui_table.configure_table(
-            self.detail_table, "morning_report_detail_v3",
-            {0: 96, 1: 86, 2: 90, 3: 420, 4: 135, 5: 175},
+            self.detail_table, "morning_detail_v4",
+            {0: 98, 1: 86, 2: 92, 3: 420, 4: 135, 5: 175},
             sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
         )
         det_hint = QLabel("💡 ضغطتان على أي بند لفتح المرفق أو تفاصيل الزيارة مباشرةً")
@@ -448,13 +470,14 @@ class MorningReportView(QWidget):
         lay.addWidget(self.scroll, 1)
 
     @staticmethod
-    def _autosize_table(tbl: QTableWidget, row_h: int = 36, min_rows: int = 3, max_rows: int = 16) -> None:
+    def _autosize_table(tbl: QTableWidget, row_h: int = 36, min_rows: int = 3, max_rows: int = 16) -> int:
         """يضبط ارتفاع الجدول تلقائيًا حسب عدد صفوفه ليكون العرض انسيابيًا بدون ضغط."""
         n = max(min(tbl.rowCount(), max_rows), min_rows)
-        hdr = tbl.horizontalHeader().height() or 36
-        h = hdr + n * row_h + 10
+        hdr = tbl.horizontalHeader().height() or 38
+        h = hdr + n * row_h + 12
         tbl.setMinimumHeight(h)
         tbl.setMaximumHeight(h)
+        return h
 
     def _scroll_to_details(self) -> None:
         self.scroll.ensureWidgetVisible(self.det_card, 0, 24)
@@ -509,10 +532,12 @@ class MorningReportView(QWidget):
             return
         gtype = self.segments.value()
         group_map = {k: (t, o) for k, t, o in mr.GROUPS}
-        g_title, one_label = group_map.get(gtype, ("الجهات", "الاسم"))
+        g_title, _one_label = group_map.get(gtype, ("الجهات", "الاسم"))
         has_branch = gtype in ("department", "person")
-        self.table.setHorizontalHeaderLabels(["#", one_label, "الفرع", "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"])
-        self.table.setColumnHidden(2, not has_branch)
+        tbl = self._tables[gtype]
+        ctrl = self._table_ctrls[gtype]
+        self.table = tbl
+        self.table_stack.setCurrentWidget(tbl)
 
         q = textutil.normalize(self.search.text())
         only = self.only_delayed.isChecked()
@@ -532,24 +557,28 @@ class MorningReportView(QWidget):
         bold = QFont(); bold.setBold(True)
         center = Qt.AlignmentFlag.AlignCenter
 
-        with self._table_ctrl.populating():
-            self.table.setRowCount(len(rows))
+        with ctrl.populating():
+            tbl.setRowCount(len(rows))
             for i, r in enumerate(rows):
+                row_bg = "#ffffff" if i % 2 == 0 else "#f8fafc"
                 cells = [
-                    (str(i + 1), ui_table.sort_key_num(i + 1), center, "#64748b", None, False),
-                    (r["name"], ui_table.sort_key_text(r["name"]), None, "#0f172a", None, True),
-                    (r["extra"] or "—", ui_table.sort_key_text(r["extra"]), None, "#475569", None, False),
-                    (str(r["total"]) if r["total"] else "0", ui_table.sort_key_num(r["total"]), center,
-                     "#b91c1c" if r["total"] else "#15803d", "#fef2f2" if r["total"] else "#f0fdf4", True),
-                    (str(r["reply"]) if r["reply"] else "—", ui_table.sort_key_num(r["reply"]), center,
-                     mr.TYPE_META["reply"]["fg"] if r["reply"] else "#cbd5e1", mr.TYPE_META["reply"]["bg"] if r["reply"] else None, bool(r["reply"])),
-                    (str(r["present"]) if r["present"] else "—", ui_table.sort_key_num(r["present"]), center,
-                     mr.TYPE_META["present"]["fg"] if r["present"] else "#cbd5e1", mr.TYPE_META["present"]["bg"] if r["present"] else None, bool(r["present"])),
-                    (str(r["dist"]) if r["dist"] else "—", ui_table.sort_key_num(r["dist"]), center,
-                     mr.TYPE_META["dist"]["fg"] if r["dist"] else "#cbd5e1", mr.TYPE_META["dist"]["bg"] if r["dist"] else None, bool(r["dist"])),
-                    (str(r["visit"]) if r["visit"] else "—", ui_table.sort_key_num(r["visit"]), center,
-                     mr.TYPE_META["visit"]["fg"] if r["visit"] else "#cbd5e1", mr.TYPE_META["visit"]["bg"] if r["visit"] else None, bool(r["visit"])),
+                    (str(i + 1), ui_table.sort_key_num(i + 1), center, "#64748b", "#f1f5f9" if i % 2 else "#f8fafc", False),
+                    (r["name"], ui_table.sort_key_text(r["name"]), None, "#0f172a", row_bg, True),
                 ]
+                if has_branch:
+                    cells.append((r["extra"] or "—", ui_table.sort_key_text(r["extra"]), None, "#334155", row_bg, False))
+                cells.extend([
+                    (str(r["total"]) if r["total"] else "0", ui_table.sort_key_num(r["total"]), center,
+                     "#991b1b" if r["total"] else "#166534", "#fee2e2" if r["total"] else "#dcfce7", True),
+                    (str(r["reply"]) if r["reply"] else "—", ui_table.sort_key_num(r["reply"]), center,
+                     "#c2410c" if r["reply"] else "#cbd5e1", "#ffedd5" if r["reply"] else row_bg, bool(r["reply"])),
+                    (str(r["present"]) if r["present"] else "—", ui_table.sort_key_num(r["present"]), center,
+                     "#5b21b6" if r["present"] else "#cbd5e1", "#ede9fe" if r["present"] else row_bg, bool(r["present"])),
+                    (str(r["dist"]) if r["dist"] else "—", ui_table.sort_key_num(r["dist"]), center,
+                     "#0369a1" if r["dist"] else "#cbd5e1", "#e0f2fe" if r["dist"] else row_bg, bool(r["dist"])),
+                    (str(r["visit"]) if r["visit"] else "—", ui_table.sort_key_num(r["visit"]), center,
+                     "#0f766e" if r["visit"] else "#cbd5e1", "#ccfbf1" if r["visit"] else row_bg, bool(r["visit"])),
+                ])
                 for j, (txt, sk, align, fg, bg, is_bold) in enumerate(cells):
                     it = ui_table.make_item(txt, sk, align, user_data=i if j == 0 else None)
                     if fg:
@@ -558,11 +587,13 @@ class MorningReportView(QWidget):
                         it.setBackground(QColor(bg))
                     if is_bold:
                         it.setFont(bold)
-                    self.table.setItem(i, j, it)
-        self._autosize_table(self.table, row_h=36, min_rows=3, max_rows=14)
-        self._table_ctrl._fit()
+                    tbl.setItem(i, j, it)
+        h = self._autosize_table(tbl, row_h=36, min_rows=3, max_rows=14)
+        self.table_stack.setMinimumHeight(h)
+        self.table_stack.setMaximumHeight(h)
+        ctrl._fit()
         if rows:
-            self.table.selectRow(0)
+            tbl.selectRow(0)
         self._render_details()
 
     def _render_details(self) -> None:
@@ -585,20 +616,22 @@ class MorningReportView(QWidget):
             for i, it in enumerate(items):
                 m = mr.TYPE_META[it["type"]]
                 type_txt = f"{m['icon']}  {m['short']}"
+                row_bg = "#ffffff" if i % 2 == 0 else "#f8fafc"
                 vals = [
-                    (type_txt, ui_table.sort_key_text(type_txt)),
-                    (it["kind_label"], ui_table.sort_key_text(it["kind_label"])),
-                    (it["number"], ui_table.sort_key_text(it["number"])),
-                    (it["title"], ui_table.sort_key_text(it["title"])),
-                    (it["wait_text"] or "—", ui_table.sort_key_num(it["age_sec"])),
-                    (it["state_label"], ui_table.sort_key_text(it["state_label"])),
+                    (type_txt, ui_table.sort_key_text(type_txt), m["fg"], m["bg"], True),
+                    (it["kind_label"], ui_table.sort_key_text(it["kind_label"]), "#334155", row_bg, False),
+                    (it["number"], ui_table.sort_key_text(it["number"]), "#0f2547", row_bg, True),
+                    (it["title"], ui_table.sort_key_text(it["title"]), "#0f172a", row_bg, False),
+                    (it["wait_text"] or "—", ui_table.sort_key_num(it["age_sec"]), "#b45309", "#fffbeb" if it["age_sec"] >= 7 * 86400 else row_bg, True),
+                    (it["state_label"], ui_table.sort_key_text(it["state_label"]), m["fg"], row_bg, False),
                 ]
-                for j, (txt, sk) in enumerate(vals):
-                    cell = ui_table.make_item(txt, sk, Qt.AlignmentFlag.AlignCenter if j in (0, 1, 2) else None,
+                for j, (txt, sk, fg, bg, is_bold) in enumerate(vals):
+                    cell = ui_table.make_item(txt, sk, Qt.AlignmentFlag.AlignCenter if j in (0, 1, 2, 4) else None,
                                               user_data=i if j == 0 else None)
-                    cell.setBackground(QColor(m["bg"]))
-                    if j == 0:
-                        cell.setForeground(QColor(m["fg"])); cell.setFont(bold)
+                    cell.setForeground(QColor(fg))
+                    cell.setBackground(QColor(bg))
+                    if is_bold:
+                        cell.setFont(bold)
                     self.detail_table.setItem(i, j, cell)
         self._autosize_table(self.detail_table, row_h=36, min_rows=3, max_rows=20)
         self._detail_ctrl._fit()
