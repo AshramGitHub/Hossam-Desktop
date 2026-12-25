@@ -34,6 +34,8 @@ if errorlevel 1 (
   goto :check_venv
 )
 
+rem CorrespondenceSystem.spec ملف يعاد توليده تلقائيا عند كل build فلا يُعدّ تعديلا يدويا
+git checkout -- CorrespondenceSystem.spec >nul 2>&1
 git diff --quiet
 if errorlevel 1 goto :dirty
 git diff --cached --quiet
