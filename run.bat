@@ -11,6 +11,24 @@ if not defined PYCMD (
 )
 
 if not defined PYCMD (
+  for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+  )
+)
+
+if not defined PYCMD (
+  for /d %%D in ("%LOCALAPPDATA%\Python\pythoncore-3.*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+  )
+)
+
+if not defined PYCMD (
+  for /d %%D in ("C:\Program Files\Python3*" "C:\Python3*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+  )
+)
+
+if not defined PYCMD (
   for /d %%D in ("%LOCALAPPDATA%\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.*") do (
     if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
   )
