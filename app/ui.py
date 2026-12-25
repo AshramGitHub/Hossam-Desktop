@@ -4167,6 +4167,9 @@ class MainWindow(QMainWindow):
         )
         self.account_warn.setVisible(False)
         self.account_warnings: list[str] = []
+        self.btn_refresh_top = make_button("🔄  تحديث", self.refresh_all, "gray")
+        self.btn_refresh_top.setToolTip("تحديث بيانات الصفحة الحالية والإشعارات والعدّادات (F5)")
+        self.btn_refresh_top.setFixedHeight(32); self.btn_refresh_top.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.bell = make_button("🔔  الإشعارات", self.goto_notifications, "gray")
         self.bell.setToolTip("المكاتبات والإشارات الجديدة والردود التي تمت")
         from .ui_scope import ScopeToggle, follow_scope
@@ -4174,7 +4177,8 @@ class MainWindow(QMainWindow):
         follow_scope(self, lambda _m: self._update_badges())
         self.bell.setFixedHeight(32); self.bell.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         row1 = QHBoxLayout(); row1.setSpacing(6)
-        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.bell)
+        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.bell)
+        row1.setAlignment(self.btn_refresh_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.bell, Qt.AlignmentFlag.AlignVCenter)
         scope_box = QFrame(); scope_box.setObjectName("scopeBox")                    # بدون إطار مزدوج حول SegmentBar
         scope_box.setStyleSheet("QFrame#scopeBox { background: transparent; border: none; }")
