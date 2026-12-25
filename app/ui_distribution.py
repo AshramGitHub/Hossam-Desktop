@@ -441,7 +441,7 @@ class ElectronicDistributionsPage(QWidget):
         self._clear()
         self.bar.set_counts({k: counts[k] for k in self.bar.buttons})
         current = self.bar.value()
-        for key, title, color in (("pending", "متأخر (لم يتم الاطلاع)", LATE_RED), ("confirmed", "تم الاطلاع", status_style.GREEN), ("active", "إجمالي التوزيعات", "#1e40af")):
+        for key, title, color in (("active", "إجمالي التوزيعات", "#1e40af"), ("confirmed", "تم الاطلاع", status_style.GREEN), ("pending", "متأخر (لم يتم الاطلاع)", LATE_RED)):
             self.cards.addWidget(self._stat(key, title, counts.get(key, 0), color, current == key), 1)
         self.summary.setText(f"{len(groups)} سجل معروض — تبدأ متابعة كل مستلم من وقت إضافته ولا مهلة للتأكيد" if groups else "")
         if not groups:
