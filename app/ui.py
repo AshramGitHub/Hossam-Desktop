@@ -1050,8 +1050,15 @@ class FilterPanel(QWidget):
                     else [("القسم", self.department), ("الضابط المختص", self.person), ("العمل الإضافي", self.position)])
         for label, w in primary:
             row.addLayout(self._labeled(label, w), 1)
+        self.favorite = _combo([("الكل", None), ("⭐ المهمة للغاية فقط", True)])
+        self.favorite.setMinimumWidth(165)
         row2 = QHBoxLayout(); row2.setSpacing(12)
-        row2.addWidget(self.d_range); row2.addStretch(1)
+        row2.addWidget(self.d_range)
+        fav_row = QHBoxLayout(); fav_row.setContentsMargins(0, 0, 0, 0); fav_row.setSpacing(6)
+        fav_lbl = QLabel("المفضلة"); fav_lbl.setObjectName("fieldLabel")
+        fav_row.addWidget(fav_lbl); fav_row.addWidget(self.favorite)
+        row2.addLayout(fav_row)
+        row2.addStretch(1)
         row2.addWidget(self.toggle); row2.addWidget(self.clear_btn)
 
         # ---- الفلاتر المتقدمة: ثلاث مجموعات واضحة وبأحجام مريحة
@@ -1060,14 +1067,13 @@ class FilterPanel(QWidget):
         self.pres_state = _combo(PRESENT_FILTER)
         self.attach = _combo([("الكل", None), ("لها مرفقات", True), ("بلا مرفقات", False)])
         self.linked = _combo([("الكل", None), ("لها مراسلات مرتبطة", True), ("بلا مراسلات مرتبطة", False)])
-        self.favorite = _combo([("الكل", None), ("⭐ المهمة للغاية فقط", True)])
-        for combo in (self.resp_req, self.resp_status, self.pres_state, self.attach, self.linked, self.favorite):
+        for combo in (self.resp_req, self.resp_status, self.pres_state, self.attach, self.linked):
             combo.setMinimumWidth(230)
         incoming_items = [("الجهة الوارد منها", self.origin), ("الجهة الوارد إليها", self.directed_to), ("الرد", self.resp_req),
                           ("حالة الرد", self.resp_status), ("حالة العرض", self.pres_state)]
         if dashboard:                      # الجهة الوارد منها صارت في الصف الرئيسي
             incoming_items = incoming_items[1:]
-        general_items = [("المرفقات", self.attach), ("الربط", self.linked), ("المفضلة", self.favorite)]
+        general_items = [("المرفقات", self.attach), ("الربط", self.linked)]
         if dashboard:
             general_items = [("القسم", self.department), ("الضابط المختص", self.person), ("العمل الإضافي", self.position)] + general_items
         incoming = self._group("📥  فلاتر الوارد", "#0f766e", incoming_items, extra=[self.recv_range])
@@ -2757,12 +2763,13 @@ class ListPage(QWidget):
         self.btn_quick_reply = make_button("↩ تم الرد", self.quick_reply, "gray")
         self.btn_more = make_button("⋯ المزيد ▾", self._open_more_menu, "gray")
         self.btn_more.setToolTip("إجراءات إضافية: مهم للغاية، ربط وارد/صادر، سجل التغييرات، تصدير Excel، الأعمدة، حذف")
+        self.btn_fav = make_button("⭐ المفضلة", self.toggle_favorite, "gray")
+        self.btn_fav.setToolTip("إضافة أو إزالة علامة المفضلة (مهم للغاية) للسجلات المحددة")
         # أزرار مخفية المرجع للحفاظ على توافق الاختبارات والخصائص الموجودة
-        self.btn_fav = make_button("⭐ مهم للغاية", self.toggle_favorite, "gray"); self.btn_fav.setVisible(False)
         self.btn_export = make_button("تصدير Excel", self.export, "gray"); self.btn_export.setVisible(False)
         self.btn_delete = make_button("حذف", self.delete_item, "danger"); self.btn_delete.setVisible(False)
         self.btn_cols = make_button("الأعمدة ▾", self.choose_columns, "gray"); self.btn_cols.setVisible(False)
-        for w in (self.btn_add, self.btn_edit, self.btn_attachments, self.btn_quick_present, self.btn_quick_reply, self.btn_more):
+        for w in (self.btn_add, self.btn_edit, self.btn_attachments, self.btn_fav, self.btn_quick_present, self.btn_quick_reply, self.btn_more):
             actions.addWidget(w)
 
         # شرائح الفلاتر النشطة (تظهر فقط عند تفعيل فلتر أو بحث وتسمح بإلغائه بضغطة واحدة)
