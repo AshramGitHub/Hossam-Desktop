@@ -771,7 +771,11 @@ def lookup_add(kind: str, name: str, branch_id: int | None = None, department_id
                rank: str = "", specialty: str = "", crew_category: str = "", position_ids=None, in_both: bool = False) -> int:
     """إضافة عنصر. المحرر يقدر يضيف جهة/قسم أثناء تسجيل مكاتبة، وباقي القوائم للمدير.
     للأشخاص: position_ids = أعمالهم الإضافية (None = بلا)، وin_both = إتاحة الشخص في القائمتين (طاقم السفينة وطاقم الطلعات)."""
-    me = require("add_list_item" if kind in ("entity", "department", "company") else "manage_lists")
+    perm = ("visits_manage" if kind in ("company", "visit_type")
+            else "voyages_manage" if kind == "voyage_category"
+            else "add_list_item" if kind in ("entity", "department")
+            else "manage_lists")
+    me = require(perm)
     model, name = _model(kind), _clean_name(name)
     with Session() as s, s.begin():
         if kind in PERSON_KINDS:

@@ -174,7 +174,7 @@ class VisitLinksBox(QWidget):
         self.report = QCheckBox("هذا الصادر هو تقرير نجاح الزيارة")
         self.btn_add = make_button("إضافة للقائمة", lambda _c=False: self._add(), "gray")
         self.btn_new = make_button("🏢  زيارة جديدة...", self._new, "success")
-        self.btn_new.setEnabled(security.can("create"))
+        self.btn_new.setEnabled(security.can("visits_manage"))
         self.list = QListWidget(); self.list.setFixedHeight(90)
         self.btn_remove = make_button("إزالة المحدد", self._remove, "gray")
         row1 = QHBoxLayout(); row1.addWidget(self.combo, 1); row1.addWidget(self.btn_add); row1.addWidget(self.btn_new)
@@ -310,9 +310,9 @@ class VisitsPage(QWidget):
         self._load_filter_lists()
         refresh_btn = make_button("تحديث", self._reset, "gray"); refresh_btn.setToolTip(REFRESH_TIP)
         self.btn_add = make_button("➕  زيارة جديدة", self.add, "success")
-        self.btn_add.setEnabled(security.can("create"))
+        self.btn_add.setEnabled(security.can("visits_manage"))
         self.summary = QLabel(); self.summary.setObjectName("sectionTitle")
-        self.body = QVBoxLayout(); self.body.setSpacing(10)
+        self.body = QVBoxLayout(); self.body.setSpacing(7)
         inner = QWidget(); inner.setObjectName("page"); inner.setLayout(self.body)
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setWidget(inner)
@@ -431,64 +431,73 @@ class VisitsPage(QWidget):
         card = QFrame(); card.setObjectName("pcard")
         self._cards[v["id"]] = card
         border = "3px solid #1d4ed8" if v["id"] == self.focus_id else "1px solid #e2e8f0"
-        card.setStyleSheet(f"QFrame#pcard {{ background: white; border: {border}; border-right: 6px solid {color}; border-radius: 12px; }}")
-        lay = QVBoxLayout(card); lay.setContentsMargins(16, 12, 16, 12); lay.setSpacing(8)
-        head = QHBoxLayout(); head.setSpacing(10)
-        title = QLabel(f"🏢  {v['company']}"); title.setStyleSheet("font-size: 16px; font-weight: bold; color: #0f172a;")
+        card.setStyleSheet(f"QFrame#pcard {{ background: white; border: {border}; border-right: 6px solid {color}; border-radius: 10px; }}")
+        lay = QVBoxLayout(card); lay.setContentsMargins(12, 8, 12, 8); lay.setSpacing(4)
+        head = QHBoxLayout(); head.setSpacing(8)
+        title = QLabel(f"🏢  {v['company']}"); title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
         badge = QLabel(v["state"]["label"])
-        badge.setStyleSheet(f"background: {color}; color: white; border-radius: 9px; padding: 2px 10px; font-weight: bold;")
-        when = QLabel(time_text(v)); when.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 14px;")
+        badge.setStyleSheet(f"background: {color}; color: white; border-radius: 8px; padding: 1px 8px; font-size: 12px; font-weight: bold;")
+        when = QLabel(time_text(v)); when.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 13px;")
         head.addWidget(title); head.addWidget(badge); head.addWidget(when); head.addStretch()
         lay.addLayout(head)
         period = fmt(v["start_date"]) + ("" if v["end_date"] == v["start_date"] else f"  ←  {fmt(v['end_date'])}")
-        lines = [f"الموضوع: {v['subject']}", f"الفترة: {period}" + (f"   |   التوصيف: {v['visit_type']}" if v["visit_type"] else ""),
-                 f"النطاق: {v['scope'] or '—'}" + (f"   |   المسؤول: {v['responsible']}" if v["responsible"] else ""),
-                 f"تقرير النجاح: {'تم تسجيله' if v['has_report'] else 'لم يُسجَّل'}   |   مسؤول التقرير: {v['report_owner_text']}"]
+        meta_parts = [f"الفترة: {period}"]
+        if v["visit_type"]:
+            meta_parts.append(f"التوصيف: {v['visit_type']}")
+        meta_parts.append(f"النطاق: {v['scope'] or '—'}")
+        if v["responsible"]:
+            meta_parts.append(f"المسؤول: {v['responsible']}")
+        lines = [
+            f"الموضوع: {v['subject']}",
+            "   |   ".join(meta_parts),
+            f"تقرير النجاح: {'تم تسجيله' if v['has_report'] else 'لم يُسجَّل'}   |   مسؤول التقرير: {v['report_owner_text']}",
+        ]
         for text in lines:
-            lab = QLabel(text); lab.setWordWrap(True); lab.setStyleSheet("font-size: 14px;")
+            lab = QLabel(text); lab.setWordWrap(True); lab.setStyleSheet("font-size: 13px;")
             lay.addWidget(lab)
         if v["notes"]:
             note = QLabel(f"ملاحظات: {v['notes']}"); note.setObjectName("pageSub"); note.setWordWrap(True)
+            note.setStyleSheet("font-size: 12px;")
             lay.addWidget(note)
         if v["state"]["key"] == vs.NEEDS_REPORT:
             warn = QLabel("⚠ لم يُسجَّل تقرير نجاح الزيارة بعد — مسؤول التقرير: " + v["report_owner_text"]
                           + (f" — المسؤول: {v['responsible']}" if v["responsible"] else "") + (f" — {v['scope']}" if v["scope"] else ""))
-            warn.setStyleSheet("color: #c62828; font-weight: bold;"); warn.setWordWrap(True)
+            warn.setStyleSheet("color: #c62828; font-weight: bold; font-size: 12px;"); warn.setWordWrap(True)
             lay.addWidget(warn)
         lay.addWidget(self._records_box(v))
-        foot = QHBoxLayout(); foot.setSpacing(8)
-        can_edit = security.can("edit")
+        foot = QHBoxLayout(); foot.setSpacing(6)
+        can_manage = security.can("visits_manage")
         link_btn = make_button("🔗  ربط مكاتبة / إشارة", lambda _c=False, vv=v: self._link_menu(vv, link_btn), "gray")
-        link_btn.setEnabled(can_edit)
-        edit_btn = make_button("✏ تعديل", lambda _c=False, vv=v: self.edit(vv["id"]), "gray"); edit_btn.setEnabled(can_edit)
+        link_btn.setEnabled(can_manage)
+        edit_btn = make_button("✏ تعديل", lambda _c=False, vv=v: self.edit(vv["id"]), "gray"); edit_btn.setEnabled(can_manage)
         foot.addWidget(link_btn); foot.addWidget(edit_btn)
-        if security.can("delete"):
+        if can_manage:
             foot.addWidget(make_button("🗑 حذف", lambda _c=False, vv=v: self.delete(vv), "danger"))
         foot.addStretch()
         lay.addLayout(foot)
         return card
 
     def _records_box(self, v: dict) -> QFrame:
-        box = QFrame(); box.setStyleSheet("QFrame { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }")
-        lay = QVBoxLayout(box); lay.setContentsMargins(10, 8, 10, 8); lay.setSpacing(6)
+        box = QFrame(); box.setStyleSheet("QFrame { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; }")
+        lay = QVBoxLayout(box); lay.setContentsMargins(8, 5, 8, 5); lay.setSpacing(3)
         head = QLabel(f"المكاتبات والإشارات المرتبطة ({len(v['records'])})")
-        head.setStyleSheet("font-weight: bold; border: none; background: transparent;")
+        head.setStyleSheet("font-weight: bold; font-size: 12px; border: none; background: transparent;")
         lay.addWidget(head)
         if not v["records"]:
             empty = QLabel("لا توجد سجلات مرتبطة بهذه الزيارة بعد."); empty.setObjectName("pageSub")
-            empty.setStyleSheet("border: none; background: transparent;")
+            empty.setStyleSheet("font-size: 12px; border: none; background: transparent;")
             lay.addWidget(empty)
         for r in v["records"]:
-            row = QHBoxLayout(); row.setSpacing(8)
+            row = QHBoxLayout(); row.setSpacing(6)
             is_report = vs.ROLE_REPORT in r["roles"]
             tag = f"{KIND_NAMES[r['kind']]} {r['type']}" + ("  🏁 تقرير نجاح الزيارة" if is_report else "")
             text = QLabel(f"{tag}  —  رقم {r['number']}: {r['title']}  ({fmt(r['date'])})")
-            text.setStyleSheet(f"border: none; background: transparent; {'color: #15803d; font-weight: bold;' if is_report else ''}")
+            text.setStyleSheet(f"font-size: 12px; border: none; background: transparent; {'color: #15803d; font-weight: bold;' if is_report else ''}")
             text.setWordWrap(True)
             row.addWidget(text, 1)
             row.addWidget(make_button("📎 فتح المرفق", lambda _c=False, rr=r: self.open_file(rr), "gray"))
             unlink = make_button("✖ فك الربط", lambda _c=False, vv=v, rr=r: self.unlink(vv, rr), "gray")
-            unlink.setEnabled(security.can("edit"))
+            unlink.setEnabled(security.can("visits_manage"))
             row.addWidget(unlink)
             lay.addLayout(row)
         return box

@@ -394,7 +394,7 @@ class VoyageDetailsDialog(QDialog):
         inner = QWidget(); inner.setLayout(self.body)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame); scroll.setWidget(inner)
         row = QHBoxLayout()
-        self.btn_edit = make_button("✏ تعديل", self.edit, "gray"); self.btn_edit.setEnabled(security.can("edit"))
+        self.btn_edit = make_button("✏ تعديل", self.edit, "gray"); self.btn_edit.setEnabled(security.can("voyages_manage"))
         row.addWidget(self.btn_edit); row.addStretch(); row.addWidget(make_button("إغلاق", self.accept, "gray"))
         layout = QVBoxLayout(self); layout.addWidget(scroll, 1); layout.addLayout(row)
         self.changed = False
@@ -444,7 +444,7 @@ class VoyageDetailsDialog(QDialog):
             self._row(form, "ملاحظات", v["notes"])
         for warning in v["warnings"]:
             self._row(form, "⚠ تنبيه", warning, "#d97706")
-        sea_btn = make_button("تسجيل ساعات الإبحار والأميال", self.set_sea, "gray"); sea_btn.setEnabled(security.can("edit"))
+        sea_btn = make_button("تسجيل ساعات الإبحار والأميال", self.set_sea, "gray"); sea_btn.setEnabled(security.can("voyages_manage"))
         form.addRow(sea_btn)
         for w in (lab, card):
             self.body.addWidget(w)
@@ -464,7 +464,7 @@ class VoyageDetailsDialog(QDialog):
 
     def _report_section(self, report: dict | None) -> None:
         lab, card, form = self._section("تقرير النجاح")
-        can = security.can("edit")
+        can = security.can("voyages_manage")
         row = QHBoxLayout(); row.setSpacing(8)
         if report is None:
             text = QLabel("لم يُعيَّن تقرير نجاح بعد (يجب أن يكون مكاتبة صادرة)."); text.setStyleSheet("border: none; background: transparent; color: #c62828;")
@@ -489,7 +489,7 @@ class VoyageDetailsDialog(QDialog):
 
     def _crew_section(self, link: str) -> None:
         lab, card, form = self._section("كشف الطاقم")
-        can = security.can("edit")
+        can = security.can("voyages_manage")
         row = QHBoxLayout(); row.setSpacing(8)
         if not link:
             text = QLabel("لم يُضَف كشف الطاقم بعد (ملف Word أو PDF خارجي)."); text.setStyleSheet("border: none; background: transparent; color: #c62828;")
@@ -516,7 +516,7 @@ class VoyageDetailsDialog(QDialog):
 
     def _members_section(self, members: list) -> None:
         lab, card, form = self._section(f"الأفراد المشاركون ({len(members)})")
-        can = security.can("edit")
+        can = security.can("voyages_manage")
         if members:                                       # إحصائية الطاقم: ضباط / أفراد / درجات أخرى / الإجمالي
             form.addRow(QLabel("👥 " + vo.crew_text(vo.crew_counts(members))))
         row = QHBoxLayout(); row.setSpacing(8)
@@ -561,7 +561,7 @@ class VoyageDetailsDialog(QDialog):
 
     def _links_section(self, title: str, kind: str, items: list[dict]) -> None:
         lab, card, form = self._section(f"{title} ({len(items)})")
-        add = make_button("➕ إضافة مكاتبة" if kind == "correspondence" else "➕ إضافة إشارة", lambda _c=False, k=kind: self._add_menu(k), "gray"); add.setEnabled(security.can("edit"))
+        add = make_button("➕ إضافة مكاتبة" if kind == "correspondence" else "➕ إضافة إشارة", lambda _c=False, k=kind: self._add_menu(k), "gray"); add.setEnabled(security.can("voyages_manage"))
         self._add_btns = getattr(self, "_add_btns", {}); self._add_btns[kind] = add
         form.addRow(self._holder(self._row_of(add)))
         if not items:
@@ -573,7 +573,7 @@ class VoyageDetailsDialog(QDialog):
             text.setStyleSheet("border: none; background: transparent;")
             row.addWidget(text, 1)
             row.addWidget(make_button("📎 فتح المرفق", lambda _c=False, i=it: self.open_link(i), "gray"))
-            rm = make_button("✖ إزالة الربط", lambda _c=False, i=it: self.remove_link(i), "gray"); rm.setEnabled(security.can("edit"))
+            rm = make_button("✖ إزالة الربط", lambda _c=False, i=it: self.remove_link(i), "gray"); rm.setEnabled(security.can("voyages_manage"))
             row.addWidget(rm)
             form.addRow(self._holder(row))
         for w in (lab, card):
@@ -629,11 +629,11 @@ class VoyageDetailsDialog(QDialog):
             text = QLabel(("✔  " if ok else "✖  ") + label + ("" if ok else "  — ناقص"))
             text.setStyleSheet(f"border: none; background: transparent; color: {'#15803d' if ok else '#c62828'}; font-weight: bold;")
             row = QHBoxLayout(); row.addWidget(text, 1)
-            if not ok and key in ("sea_hours", "nautical_miles") and security.can("edit"):
+            if not ok and key in ("sea_hours", "nautical_miles") and security.can("voyages_manage"):
                 row.addWidget(make_button("تسجيل ساعات الإبحار والأميال", self.set_sea, "gray"))
-            if not ok and key == "success_report" and security.can("edit"):
+            if not ok and key == "success_report" and security.can("voyages_manage"):
                 row.addWidget(make_button("إضافة تقرير النجاح", self.assign_report, "gray"))
-            if not ok and key == "crew_list" and security.can("edit"):
+            if not ok and key == "crew_list" and security.can("voyages_manage"):
                 row.addWidget(make_button("إضافة", self.set_crew, "gray"))
             holder = QWidget(); holder.setLayout(row)
             holder.setStyleSheet("border: none; background: transparent;")
@@ -665,7 +665,7 @@ class VoyageLinksBox(QWidget):
         self.list = QListWidget(); self.list.setFixedHeight(80)
         self.btn_remove = make_button("إزالة المحدد", self._remove, "gray")
         self.btn_new = make_button("+ إضافة طلعة إبحار جديدة", self._new, "success")
-        self.btn_new.setEnabled(security.can("create"))
+        self.btn_new.setEnabled(security.can("voyages_manage"))
         row1 = QHBoxLayout(); row1.addWidget(self.combo, 1); row1.addWidget(self.btn_add); row1.addWidget(self.btn_remove)
         row0 = QHBoxLayout(); row0.addWidget(self.btn_new); row0.addStretch()
         pl = QVBoxLayout(self.panel); pl.setContentsMargins(0, 0, 0, 0); pl.addLayout(row1); pl.addLayout(row0); pl.addWidget(self.list)
@@ -1147,7 +1147,7 @@ class PersonStatsPanel(QWidget):
         for text, w in (("الترتيب:", self.sort), ("الفرع:", self.branch)):
             l2 = QLabel(text); l2.setObjectName("fieldLabel"); bar.addWidget(l2); bar.addWidget(w)
         bar.addStretch()
-        btn_export = make_button("📊 تصدير إحصائيات الأفراد (Excel)", self.export, "success"); btn_export.setEnabled(security.can("export"))
+        btn_export = make_button("📊 تصدير إحصائيات الأفراد (Excel)", self.export, "success"); btn_export.setEnabled(security.can("voyages_manage"))
         bar.addWidget(btn_export); bar.addWidget(make_button("تحديث", self.refresh, "gray"))
         opts = QHBoxLayout(); opts.addWidget(self.search, 1); opts.addWidget(self.zero); opts.addWidget(self.upcoming); opts.addWidget(self.note)
         # تقارير الطاقم (Word / PDF): نوع التقرير + الفرد/الطلعة عند الحاجة، بالفترة والفرع المختارين أعلاه
@@ -1162,7 +1162,7 @@ class PersonStatsPanel(QWidget):
         self.btn_word = make_button("📄 تصدير Word", lambda: self.export_report("word"), "success")
         self.btn_pdf = make_button("📕 تصدير PDF", lambda: self.export_report("pdf"), "success")
         for b in (self.btn_word, self.btn_pdf):
-            b.setEnabled(security.can("export"))
+            b.setEnabled(security.can("voyages_manage"))
         rep = QHBoxLayout(); rl = QLabel("تقرير:"); rl.setObjectName("fieldLabel")
         rep.addWidget(rl); rep.addWidget(self.report_type); rep.addWidget(self.report_person); rep.addWidget(self.report_voyage)
         rep.addStretch(); rep.addWidget(self.btn_word); rep.addWidget(self.btn_pdf)
@@ -1350,7 +1350,7 @@ class VoyagesPage(QWidget):
         last = QHBoxLayout(); last.addWidget(self.dates, 1); last.addWidget(make_button("مسح الفلاتر", self.clear_filters, "gray")); pl.addLayout(last)
         self.filter_bar = FilterBar(panel)
         refresh_btn = make_button("تحديث", self._reset, "gray"); refresh_btn.setToolTip(REFRESH_TIP)
-        self.btn_add = make_button("➕  إضافة طلعة", self.add, "success"); self.btn_add.setEnabled(security.can("create"))
+        self.btn_add = make_button("➕  إضافة طلعة", self.add, "success"); self.btn_add.setEnabled(security.can("voyages_manage"))
         self.summary = QLabel(); self.summary.setObjectName("sectionTitle")
         self.body = QVBoxLayout(); self.body.setSpacing(10)
         inner = QWidget(); inner.setObjectName("page"); inner.setLayout(self.body)
@@ -1503,7 +1503,7 @@ class VoyagesPage(QWidget):
     def card(self, v: dict) -> QFrame:
         """بطاقة مضغوطة بنمط الزيارات: رأس (الاسم/البند/الحالة/الوقت)، سطران للبيانات، ثم صناديق صغيرة متجاورة
         (تقرير النجاح | كشف الطاقم | الإبحار الفعلي) و(المكاتبات | الإشارات المرتبطة)، وأزرار التفاصيل/التعديل/الحذف."""
-        vid, can = v["id"], security.can("edit")
+        vid, can = v["id"], security.can("voyages_manage")
         fg, _bg = STATE_COLORS[v["state"]["key"]]
         card = QFrame(); card.setObjectName("pcard")
         card.setStyleSheet(f"QFrame#pcard {{ background: white; border: 1px solid #e2e8f0; border-right: 6px solid {fg}; border-radius: 12px; }}")
@@ -1599,7 +1599,7 @@ class VoyagesPage(QWidget):
         foot = QHBoxLayout(); foot.setSpacing(6)
         foot.addWidget(self._mini("📄 التفاصيل", lambda _c=False, i=vid: self.open_details(i)))
         foot.addWidget(self._mini("✏ تعديل", lambda _c=False, i=vid: self.edit(i), enabled=can))
-        if security.can("delete"):                                   # الحذف للمدير فقط (ويُفحص أيضًا في الخدمة)
+        if security.can("voyages_manage"):                                   # الحذف للمدير فقط (ويُفحص أيضًا في الخدمة)
             foot.addWidget(self._mini("🗑 حذف", lambda _c=False, x=v: self.delete(x), "danger"))
         foot.addStretch()
         lay.addLayout(foot)

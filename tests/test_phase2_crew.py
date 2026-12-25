@@ -134,11 +134,10 @@ class TestVoyageCrew(unittest.TestCase):
     def test_permissions_and_audit(self):
         vo.add_member(self.v1, self.p1)
         login("viewer")
-        self.assertEqual(self.member_ids(self.v1), [self.p1])                             # المشاهد يرى فقط
-        for call in (lambda: vo.add_member(self.v1, self.p2), lambda: vo.remove_member(self.v1, self.p1),
-                     lambda: vo.set_members(self.v1, [self.p2])):
-            with self.assertRaises(PermissionDenied):
-                call()
+        self.assertEqual(self.member_ids(self.v1), [self.p1])
+        vo.add_member(self.v1, self.p2)                                                   # المشاهد له نفس خيارات المدير في الطلعات
+        self.assertEqual(set(self.member_ids(self.v1)), {self.p1, self.p2})
+        vo.remove_member(self.v1, self.p2)
         self.assertEqual(self.member_ids(self.v1), [self.p1])
         login("editor")
         vo.add_member(self.v1, self.p2)

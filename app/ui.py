@@ -438,7 +438,11 @@ class LookupPicker(QWidget):
         self.combo = QComboBox()
         self.combo.setMinimumHeight(34)
         self.btn_new = make_button("+ جديد", self.add_new, "success")
-        self.btn_new.setEnabled(security.can("add_list_item"))
+        add_perm = ("visits_manage" if kind in ("company", "visit_type")
+                    else "voyages_manage" if kind == "voyage_category"
+                    else "add_list_item" if kind in ("entity", "department")
+                    else "manage_lists")
+        self.btn_new.setEnabled(security.can(add_perm))
         row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.combo, 1)
         row.addWidget(self.btn_new)

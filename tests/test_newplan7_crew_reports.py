@@ -221,13 +221,12 @@ class TestExports(Base7):
         self.assertGreater(len(data), 2000)
         self.assertEqual(path.suffix, ".pdf")
 
-    def test_viewer_cannot_export_but_empty_is_rejected(self):
+    def test_viewer_can_export_voyage_reports_and_empty_is_rejected(self):
         d = crew_report.collect("top_voyages")
         self.as_user("viewer1")
-        with self.assertRaises(PermissionDenied):
-            crew_report.export_word(d)
-        with self.assertRaises(PermissionDenied):
-            crew_report.export_pdf(d)
+        p_word = crew_report.export_word(d)
+        p_pdf = crew_report.export_pdf(d)
+        self.assertTrue(p_word.exists() and p_pdf.exists())
         self.as_user("admin")
         empty = crew_report.collect("top_voyages", branch_id=999)
         with self.assertRaises(AppError):

@@ -33,6 +33,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     # المدير يرى كل التوزيعات، والمحرر والمشاهد داخل نطاق ارتباطهما فقط. الربط لا يمنح أي صلاحية إدارية.
     "distribution_receive": frozenset({"admin", "editor", "viewer"}),
     "self_service": frozenset({"admin", "editor", "viewer"}),                # تغيير كلمة مرور حسابه
+    "visits_manage": frozenset({"admin", "editor", "viewer"}),               # الزيارات: نفس خيارات المدير للمحرر والمشاهد
+    "voyages_manage": frozenset({"admin", "editor", "viewer"}),              # طلعات الإبحار وتقاريرها: نفس خيارات المدير للمحرر والمشاهد
 }
 
 
