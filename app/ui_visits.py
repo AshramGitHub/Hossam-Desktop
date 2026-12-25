@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFram
                                QListWidgetItem, QMenu, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from . import security, services as sv, visits as vs
-from .ui import (REFRESH_TIP, DateRangeFilter, FilterBar, LookupPicker, MultiSelect, SegmentBar, SelectRecordDialog, ask, fmt, info, make_button,
+from .ui import (REFRESH_TIP, ActiveFiltersBar, DateRangeFilter, FilterBar, LookupPicker, MultiSelect, SegmentBar, SelectRecordDialog, ask, fmt, info, make_button,
                  make_date_edit, open_record_attachments, page_title, safe)
 
 STATE_COLORS = {vs.TODAY: "#d97706", vs.ONGOING: "#0f766e", vs.UPCOMING: "#1d4ed8",
@@ -322,8 +322,10 @@ class VisitsPage(QWidget):
         sub.setObjectName("pageSub")
         titles.addWidget(page_title("الزيارات")); titles.addWidget(sub)
         top.addLayout(titles); top.addStretch(); top.addWidget(self.filter_bar.button); top.addWidget(refresh_btn); top.addWidget(self.btn_add)
+        self.active_filters = ActiveFiltersBar(self.clear_filters)
         layout = QVBoxLayout(self); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(10)
-        layout.addLayout(top); layout.addWidget(self.search_box); layout.addWidget(self.segments); layout.addWidget(self.filter_bar.card)
+        layout.addLayout(top); layout.addWidget(self.search_box); layout.addWidget(self.segments)
+        layout.addWidget(self.active_filters); layout.addWidget(self.filter_bar.card)
         layout.addWidget(self.summary); layout.addWidget(self.scroll, 1)
         self.visits: list[dict] = []
         self.focus_id: int | None = None          # زيارة يُراد إبرازها (عند الوصول من إشعار أو مركز المتابعة)
@@ -395,7 +397,14 @@ class VisitsPage(QWidget):
     def refresh(self) -> None:
         self._load_filter_lists()
         flt = self.filters()
-        self.filter_bar.set_active(sum(1 for v in flt.values() if v))
+        chips: list[tuple[str, object]] = []
+        for label, combo in (("الشركة", self.f_company), ("التوصيف", self.f_type), ("الشخص", self.f_person),
+                             ("الفرع", self.f_branch), ("القسم", self.f_dept), ("النطاق", self.f_scope), ("تقرير النجاح", self.f_report)):
+            if combo.currentData() not in (None, ""):
+                chips.append((f"{label}: {combo.currentText()}", lambda c=combo: c.setCurrentIndex(0)))
+        if self.f_dates.combo.currentData() != "all":
+            chips.append((f"التاريخ: {self.f_dates.combo.currentText()}", lambda: self.f_dates.set_preset("all")))
+        self.active_filters.update_chips(chips, self.filter_bar.button)
         self.visits = sorted(vs.filter_visits(vs.list_visits(self.search_box.text(), scoped=True), **flt), key=sort_key)
         counts = {"all": len(self.visits)}
         for key in ("upcoming", "ongoing", "needs_report", "completed"):

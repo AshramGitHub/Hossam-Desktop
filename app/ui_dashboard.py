@@ -15,9 +15,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFrame, QG
 from . import clock, dist_rules, reports, security, status_style, ui_table, workflow
 from . import services as sv
 from .security import AppError, PermissionDenied
-from .ui import (REFRESH_TIP, CorrespondenceDialog, DoubleClickFrame, FilterPanel, FlowLayout, PresentationDialog, ResponseDialog, SeenBar,
+from .ui import (REFRESH_TIP, ActiveFiltersBar, CorrespondenceDialog, DoubleClickFrame, FilterPanel, FlowLayout, PresentationDialog, ResponseDialog, SeenBar,
                  SegmentBar, SingleClickGuard, ask, complete_reply_flow, open_record_attachments, _combo,
-                 color_item, fmt, fmt_dt, info, make_button, make_card, page_title, rich_tip, safe, toast)
+                 color_item, fmt, fmt_dt, info, make_button, make_card, page_title, panel_active_chips, rich_tip, safe, toast)
 
 KIND_NAMES = {"correspondence": "مكاتبة", "signal": "إشارة"}
 
@@ -335,8 +335,9 @@ class DashboardPage(QWidget):
         top.addWidget(self.btn_export)
         self.panel_card = make_card(); cl = QVBoxLayout(self.panel_card); cl.setContentsMargins(14, 12, 14, 12); cl.addWidget(self.panel)
         self.panel_card.setVisible(False)                                      # الفلاتر مطوية افتراضيًا لتخفيف الزحام
+        self.active_filters = ActiveFiltersBar(self.panel.clear)
         layout = QVBoxLayout(self); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(10)
-        layout.addLayout(top); layout.addWidget(self.nav); layout.addWidget(self.seen_bar); layout.addWidget(self.panel_card)
+        layout.addLayout(top); layout.addWidget(self.nav); layout.addWidget(self.seen_bar); layout.addWidget(self.active_filters); layout.addWidget(self.panel_card)
         layout.addWidget(scroll, 1)
 
     def _toggle_filters(self) -> None:
@@ -357,6 +358,9 @@ class DashboardPage(QWidget):
         self.btn_filters.setVisible(record_view)
         if not record_view:
             self.panel_card.setVisible(False)
+            self.active_filters.setVisible(False)
+        else:
+            self.active_filters.update_chips(panel_active_chips(self.panel), self.btn_filters)
         self.seen_bar.setVisible(section in ("overview", "correspondence", "signal"))
         self._clear()
         if section == "visits":                                  # أقسام لا تتأثر بفلاتر السجلات: بلا حساب للوحة السجلات
@@ -647,9 +651,18 @@ class PendingPage(QWidget):
         sub = QLabel("لكل سجل بطاقة بما هو معلّق عليه. اضغط «تم» على البند لإنجازه مباشرة. وما أُنجز يجده في تبويب «مهام أنجزت»."); sub.setObjectName("pageSub")
         sub.setWordWrap(True)
         titles.addWidget(page_title("مركز المتابعة")); titles.addWidget(sub)
+        self.btn_morning = make_button("☀  التقرير الصباحي", self.open_morning_report, "primary")
+        self.btn_morning.setToolTip("بيان متأخرات المركب مقسّمة حسب الأفرع والأقسام والضباط والأعمال الإضافية مع التمييز اللوني")
+        self.btn_morning.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0f2547, stop:1 #1e3a6d);"
+            " color: #ffd27a; border: 2px solid #d4a017; border-radius: 9px; padding: 7px 16px;"
+            " font-weight: bold; font-size: 13px; }"
+            "QPushButton:hover { background: #1e3a6d; color: #fff1cc; border-color: #f5c242; }"
+            "QPushButton:pressed { background: #0a1930; }"
+        )
         self.btn_report = make_button("🖨  تقرير المتابعة", self.open_report, "success")      # تقرير قابل للطباعة بالأعمال المتأخرة وغير المكتملة
         actions = QWidget(); flow = FlowLayout(actions, 0, 8, 6)                              # الأزرار تلتف تحت العنوان لو ضاق العرض
-        for b in (self.toggle, refresh_btn, self.btn_report, self.btn_export):
+        for b in (self.btn_morning, self.toggle, refresh_btn, self.btn_report, self.btn_export):
             flow.addWidget(b)
         top.addLayout(titles, 1); top.addWidget(actions, 0, Qt.AlignmentFlag.AlignTop)
         layout = QVBoxLayout(self); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(8)
@@ -659,7 +672,8 @@ class PendingPage(QWidget):
         layout.addLayout(top)
         from .ui_scope import ViewAsBanner
         layout.addWidget(ViewAsBanner())                                  # يظهر فقط أثناء «عرض حساب شخص»
-        layout.addWidget(self.segments); layout.addWidget(self.panel_card)
+        self.active_filters = ActiveFiltersBar(self.panel.clear)
+        layout.addWidget(self.segments); layout.addWidget(self.active_filters); layout.addWidget(self.panel_card)
         layout.addWidget(self.summary); layout.addWidget(self.scroll, 1)
         # قسم «التوزيعات الإلكترونية» هنا هو نفس صفحة التوزيعات المستقلة (نفس المكوّن) فيتطابق الشكل والتفاصيل تلقائيًا
         from .ui_distribution import ElectronicDistributionsPage
@@ -726,6 +740,7 @@ class PendingPage(QWidget):
     @safe
     def refresh(self) -> None:
         self.panel.reload_lists()
+        self.active_filters.update_chips(panel_active_chips(self.panel), self.toggle)
         self.items, self.done_items = reports.follow_up(self.panel.filters(), honor_view_as=True)          # «عرض حساب شخص» للمدير يسري هنا (رؤية فقط)
         seg = self.segments.value()
         n_records = len({(i["kind"], i["record_id"]) for i in self.items})
@@ -1063,6 +1078,11 @@ class PendingPage(QWidget):
     def open_report(self) -> None:
         from .ui_follow_report import FollowReportDialog
         FollowReportDialog(self.window()).exec()
+
+    @safe
+    def open_morning_report(self) -> None:
+        from .ui_morning_report import MorningReportDialog
+        MorningReportDialog(self.window(), scoped=False).exec()
 
     @safe
     def export(self) -> None:

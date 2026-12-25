@@ -420,6 +420,68 @@ class FilterBar:
         self.button.setText(self.LABEL + (f" ({count})" if count else ""))
 
 
+class ActiveFiltersBar(QWidget):
+    """شريط شرائح الفلاتر النشطة + زر «✕ مسح الفلاتر» السريع: يظهر بوضوح حتى عند طي قائمة الفلاتر."""
+
+    def __init__(self, on_clear=None, parent=None):
+        super().__init__(parent)
+        self._on_clear = on_clear
+        self.flow = FlowLayout(self, 0, 6, 4)
+        self.setVisible(False)
+
+    def update_chips(self, chips: list[tuple[str, object]], toggle_btn: QPushButton | None = None, base_label: str = "🔎  فلاتر") -> bool:
+        while self.flow.count():
+            it = self.flow.takeAt(0)
+            w = it.widget()
+            if w:
+                w.hide(); w.setParent(None); w.deleteLater()
+        for text, clear_fn in chips:
+            b = QPushButton(f"{text}  ✕")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet("QPushButton { background: #e0ecff; color: #14284b; border: 1px solid #bfdbfe; "
+                            "border-radius: 12px; padding: 2px 10px; font-size: 12px; font-weight: bold; }"
+                            "QPushButton:hover { background: #dbeafe; }")
+            b.clicked.connect(lambda _c=False, fn=clear_fn: fn())
+            self.flow.addWidget(b)
+        self.clear_btn: QPushButton | None = None
+        if chips and self._on_clear is not None:
+            clr = QPushButton("✕  مسح الفلاتر")
+            clr.setCursor(Qt.CursorShape.PointingHandCursor)
+            clr.setStyleSheet("QPushButton { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; "
+                              "border-radius: 12px; padding: 2px 10px; font-size: 12px; font-weight: bold; }"
+                              "QPushButton:hover { background: #fee2e2; }")
+            clr.clicked.connect(lambda _c=False: self._on_clear())
+            self.flow.addWidget(clr)
+            self.clear_btn = clr
+        if toggle_btn is not None:
+            toggle_btn.setText(f"{base_label} ({len(chips)})" if chips else base_label)
+        self.setVisible(bool(chips))
+        return bool(chips)
+
+
+def panel_active_chips(p: "FilterPanel", search_box: QLineEdit | None = None, on_search_clear=None) -> list[tuple[str, object]]:
+    """يجمع كل الفلاتر المفعّلة في FilterPanel لعرضها كشرائح واضحة مع إمكانية إلغاء كل فلتر بضغطة."""
+    chips: list[tuple[str, object]] = []
+    if search_box is not None:
+        q = search_box.text().strip()
+        if q:
+            chips.append((f"بحث: {q[:24]}", lambda: (search_box.clear(), on_search_clear() if on_search_clear else None)))
+    for name, combo in (("الوحدة", p.kind_box), ("النوع", p.type), ("السنة", p.year), ("الفرع", p.branch),
+                        ("القسم", p.department), ("الضابط", p.person), ("العمل الإضافي", p.position),
+                        ("الجهة الوارد منها", p.origin), ("الجهة الوارد إليها", p.directed_to),
+                        ("الجهة الصادر إليها", p.outgoing), ("الرد", p.resp_req), ("حالة الرد", p.resp_status),
+                        ("حالة العرض", p.pres_state), ("المرفقات", p.attach), ("الربط", p.linked)):
+        if combo.currentData() is not None and combo.currentData() != "":
+            chips.append((f"{name}: {combo.currentText()}", lambda c=combo: c.setCurrentIndex(0)))
+    if p.favorite.currentData():
+        chips.append(("⭐ مهم للغاية فقط", lambda: p.favorite.setCurrentIndex(0)))
+    if p.d_range.combo.currentData() != "all":
+        chips.append((f"التاريخ: {p.d_range.combo.currentText()}", lambda: p.d_range.set_preset("all")))
+    if p.recv_range.combo.currentData() != "all":
+        chips.append((f"الاستلام: {p.recv_range.combo.currentText()}", lambda: p.recv_range.set_preset("all")))
+    return chips
+
+
 def make_button(text: str, slot, name: str = "") -> QPushButton:
     button = QPushButton(text)
     if slot is not None:
@@ -2950,28 +3012,13 @@ class ListPage(QWidget):
         BUS.changed.emit(mode)
 
     def _refresh_chips(self) -> bool:
-        """يعرض شرائح صغيرة لكل فلتر نشط مع زر ✕ لإلغائه فورًا. يرجع True إذا كان هناك أي فلتر أو بحث نشط."""
+        """يعرض شرائح صغيرة لكل فلتر نشط مع زر ✕ لإلغائه وزر «مسح الفلاتر» الدائم. يرجع True إذا كان هناك أي فلتر أو بحث نشط."""
         while self.chips_flow.count():
             it = self.chips_flow.takeAt(0)
             w = it.widget()
             if w:
                 w.hide(); w.setParent(None); w.deleteLater()
-        chips: list[tuple[str, object]] = []
-        q = self.search_box.text().strip()
-        if q:
-            chips.append((f"بحث: {q[:24]}", lambda: (self.search_box.clear(), self._from_start())))
-        p = self.panel
-        for name, combo in (("النوع", p.type), ("الفرع", p.branch), ("القسم", p.department),
-                            ("الضابط", p.person), ("العمل الإضافي", p.position),
-                            ("الجهة الوارد منها", p.origin), ("الجهة الصادر إليها", p.outgoing)):
-            if combo.currentData():
-                chips.append((f"{name}: {combo.currentText()}", lambda c=combo: c.setCurrentIndex(0)))
-        if p.favorite.currentData():
-            chips.append(("⭐ مهم للغاية فقط", lambda: p.favorite.setCurrentIndex(0)))
-        if p.d_range.combo.currentData() != "all":
-            chips.append((f"التاريخ: {p.d_range.combo.currentText()}", lambda: p.d_range.set_preset("all")))
-        if p.recv_range.combo.currentData() != "all":
-            chips.append((f"الاستلام: {p.recv_range.combo.currentText()}", lambda: p.recv_range.set_preset("all")))
+        chips = panel_active_chips(self.panel, self.search_box, self._from_start)
         for text, clear_fn in chips:
             b = QPushButton(f"{text}  ✕")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2980,12 +3027,12 @@ class ListPage(QWidget):
                             "QPushButton:hover { background: #dbeafe; }")
             b.clicked.connect(lambda _c=False, fn=clear_fn: fn())
             self.chips_flow.addWidget(b)
-        if len(chips) >= 2:
-            clr = QPushButton("مسح الكل")
+        if chips:
+            clr = QPushButton("✕  مسح الفلاتر")
             clr.setCursor(Qt.CursorShape.PointingHandCursor)
-            clr.setStyleSheet("QPushButton { background: transparent; color: #b91c1c; border: none; "
-                              "padding: 2px 8px; font-size: 12px; font-weight: bold; }"
-                              "QPushButton:hover { text-decoration: underline; }")
+            clr.setStyleSheet("QPushButton { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; "
+                              "border-radius: 12px; padding: 2px 10px; font-size: 12px; font-weight: bold; }"
+                              "QPushButton:hover { background: #fee2e2; }")
             clr.clicked.connect(self.panel.clear)
             self.chips_flow.addWidget(clr)
         self.chips_host.setVisible(bool(chips))

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFrame, QH
                                QProgressBar, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import dist_rules, distribution, security, services as sv, status_style, ui_table, workflow
-from .ui import (DateRangeFilter, FlowLayout, SegmentBar, _combo, ask, color_item, fmt_dt, info, make_button, make_card, page_title, safe)
+from .ui import (ActiveFiltersBar, DateRangeFilter, FlowLayout, SegmentBar, _combo, ask, color_item, fmt_dt, info, make_button, make_card, page_title, safe)
 
 # أحمر حتى تأكيد الاطلاع (فتح المرفق وحده ليس تأكيدًا)، ثم أخضر
 STATUS_COLORS = {s: status_style.review_color(s) for s in (dist_rules.NEW, dist_rules.OPENED, dist_rules.CONFIRMED)}
@@ -400,7 +400,8 @@ class ElectronicDistributionsPage(QWidget):
             from .ui_scope import ViewAsBanner
             lay.addWidget(ViewAsBanner())
         self.progress.setVisible(False); self.bar.setVisible(False)           # الإحصائيات الثلاث القابلة للضغط تكفي (المرحلة 5)
-        lay.addLayout(self.cards); lay.addWidget(self.progress); lay.addWidget(self.bar); lay.addWidget(self.panel_card)
+        self.active_filters = ActiveFiltersBar(self.clear)
+        lay.addLayout(self.cards); lay.addWidget(self.progress); lay.addWidget(self.bar); lay.addWidget(self.active_filters); lay.addWidget(self.panel_card)
         lay.addWidget(self.summary); lay.addWidget(self.scroll, 1)
 
     def _lists(self) -> None:
@@ -469,6 +470,18 @@ class ElectronicDistributionsPage(QWidget):
 
     @safe
     def refresh(self) -> None:
+        chips: list[tuple[str, object]] = []
+        for label, combo in (("الوحدة", self.kind), ("الفرع", self.branch), ("القسم", self.department),
+                             ("الضابط", self.person), ("العمل الإضافي", self.position)):
+            if combo.currentData() not in (None, ""):
+                chips.append((f"{label}: {combo.currentText()}", lambda c=combo: c.setCurrentIndex(0)))
+        if self.number.text().strip():
+            chips.append((f"الرقم: {self.number.text().strip()}", lambda: (self.number.clear(), self._reset())))
+        if self.text.text().strip():
+            chips.append((f"بحث: {self.text.text().strip()[:24]}", lambda: (self.text.clear(), self._reset())))
+        if self.range.combo.currentData() != "all":
+            chips.append((f"التاريخ: {self.range.combo.currentText()}", lambda: self.range.set_preset("all")))
+        self.active_filters.update_chips(chips, self.toggle)
         data = distribution.electronic_page(self.filters(), honor_view_as=True)           # «عرض حساب شخص» للمدير يسري هنا (رؤية فقط)
         sm, groups, counts = data["summary"], data["groups"], data["counts"]
         keep = {c.key for c in self.findChildren(DistributionGroupCard) if c.toggle.isChecked()}       # يبقى المفتوح مفتوحًا بعد التحديث
