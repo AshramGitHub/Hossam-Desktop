@@ -2093,11 +2093,10 @@ class CorrespondenceDialog(QDialog):
 
         # ---------------- التوزيعة: الفرع والقسم والضابط المسؤول + ثلاثة ثابتون (القائد، ض.أ، ض.ع)
         self.branches = MultiSelect("branch", "التوزيعة: الأفرع")
-        self.departments = MultiSelect("department", "التوزيعة: الأقسام", self.branches)
+        self.departments = MultiSelect("department", "التوزيعة: الأقسام")
         self.officers = MultiSelect("person", "التوزيعة: الضباط")
         self.positions = MultiSelect("position", "التوزيعة: الأعمال الإضافية")
         self.review_label = QLabel(""); self.review_label.setVisible(False)       # حالة تأكيد الاطلاع للسجل المحفوظ (منفصلة عن الرد)
-        self.branches.changed.connect(self.departments.prune_to_branches)
         if not cid:                                    # المستلمون الثابتون (من إدارة القوائم) محددون مسبقًا في التوزيعة الجديدة، ويمكن تعديل الاختيار
             fx = sv.get_fixed_targets()
             self.branches.set_value(fx["branch"]); self.officers.set_value(fx["person"]); self.positions.set_value(fx["position"])
@@ -2121,10 +2120,9 @@ class CorrespondenceDialog(QDialog):
 
         # ---------------- العرض (للوارد)
         self.pres_branches = MultiSelect("branch", "العرض على الأفرع")
-        self.pres_departments = MultiSelect("department", "العرض على الأقسام", self.pres_branches)
+        self.pres_departments = MultiSelect("department", "العرض على الأقسام")
         self.pres_officers = MultiSelect("person", "العرض على الضباط")
         self.pres_positions = MultiSelect("position", "العرض على الأعمال الإضافية")
-        self.pres_branches.changed.connect(self.pres_departments.prune_to_branches)
         self.pres_progress = QLabel(); self.pres_progress.setWordWrap(True)
         self.btn_pres = make_button("متابعة العرض...", self.open_presentation, "gray")
         self.present_title = QLabel("العرض"); self.present_title.setObjectName("sectionTitle")
@@ -2138,10 +2136,9 @@ class CorrespondenceDialog(QDialog):
         # ---------------- الرد (للوارد)
         self.needs_resp = _combo([("لا تحتاج رد", False), ("تحتاج رد", True)])
         self.resp_branches = MultiSelect("branch", "الفرع المسؤول عن الرد")
-        self.resp_departments = MultiSelect("department", "القسم المسؤول عن الرد", self.resp_branches)
+        self.resp_departments = MultiSelect("department", "القسم المسؤول عن الرد")
         self.resp_officers = MultiSelect("person", "الضابط المسؤول عن الرد")
         self.resp_positions = MultiSelect("position", "العمل الإضافي المسؤول عن الرد")
-        self.resp_branches.changed.connect(self.resp_departments.prune_to_branches)
         self.resp_progress = QLabel(); self.resp_progress.setWordWrap(True)
         self.deadline_hint = QLabel(); self.deadline_hint.setObjectName("warn"); self.deadline_hint.setWordWrap(True)
         self.btn_resp = make_button("متابعة الرد (تم الرد)...", self.open_response, "gray")
@@ -3521,10 +3518,18 @@ class LookupPanel(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(34)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        if kind in sv.PERSON_KINDS:
+            def_widths = {0: 210, 1: 90, 2: 110, 3: 150, 4: 150, 5: 220}
+        elif self.manual_order:
+            def_widths = ({0: 52, 1: 260, 2: 95, 3: 260} if kind == "position" else {0: 52, 1: 360, 2: 110})
+        elif kind == "department":
+            def_widths = {0: 280, 1: 100, 2: 220}
+        else:
+            def_widths = {0: 360, 1: 110}
+        self._table_ctrl = ui_table.configure_table(
+            self.table, f"lookup_{kind}", def_widths, sortable=False, stretch_last=False, min_width=44,
+        )
         if self.manual_order:
-            self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-            self.table.setColumnWidth(0, 52)
             self.table.row_moved.connect(self._on_row_dropped)
         self.table.itemDoubleClicked.connect(lambda _i: self.edit())
         top = QHBoxLayout(); top.addWidget(self.search_box, 1)

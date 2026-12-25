@@ -203,9 +203,6 @@ class AccountPickerDialog(QDialog):
         if isinstance(order, list) and sorted(order) == list(range(n)):
             for visual, logical in enumerate(order):
                 header.moveSection(header.visualIndex(logical), visual)
-        sort = state.get("sort")
-        if isinstance(sort, list) and len(sort) == 2 and isinstance(sort[0], int) and 0 <= sort[0] < n:
-            self.table.sortByColumn(sort[0], Qt.SortOrder.DescendingOrder if sort[1] else Qt.SortOrder.AscendingOrder)
 
     def _save_state(self) -> None:
         from .ui import _state_set

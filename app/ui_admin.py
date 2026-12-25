@@ -491,8 +491,8 @@ class UsersPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self._table_ctrl = ui_table.configure_table(
-            self.table, "users", {0: 130, 1: 180, 2: 100, 3: 180, 4: 90, 5: 145, 6: 90},
-            default_sort=None, stretch_last=True,
+            self.table, "users", {0: 120, 1: 175, 2: 95, 3: 220, 4: 85, 5: 140, 6: 90},
+            default_sort=None, stretch_last=False,
         )
         self._table_ctrl._sort_col = None
         self.table.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
@@ -516,23 +516,19 @@ class UsersPage(QWidget):
         layout.addWidget(note)
         layout.addLayout(actions)
         layout.addWidget(self.table, 1)
-        # ---- إعدادات الخط العام للبرنامج (للمدير فقط)
+        # ---- إعدادات الخط العام للبرنامج (شريط مضغوط للمدير فقط)
         font_card = make_card()
-        fc = QVBoxLayout(font_card); fc.setContentsMargins(16, 12, 16, 12); fc.setSpacing(8)
-        fh = QLabel("إعدادات المظهر والخط (للمدير)"); fh.setObjectName("sectionTitle")
-        frow = QHBoxLayout(); frow.setSpacing(10)
+        frow = QHBoxLayout(font_card); frow.setContentsMargins(12, 6, 12, 6); frow.setSpacing(10)
         self.font_combo = QComboBox()
         for fam, label in sv.APP_FONTS:
             self.font_combo.addItem(label, fam)
-        self.font_combo.setMinimumWidth(300)
-        self.font_preview = QLabel("معاينة الخط: نظام إدارة ومتابعة المكاتبات والإشارات — CorrespondenceSystem 2026")
-        self.font_preview.setWordWrap(True)
+        self.font_combo.setMinimumWidth(240)
+        self.font_preview = QLabel("معاينة: نظام المكاتبات والإشارات 2026")
         self.font_combo.currentIndexChanged.connect(self._preview_font)
-        frow.addWidget(_label("خط البرنامج:"))
+        frow.addWidget(_label("خط البرنامج (للمدير):"))
         frow.addWidget(self.font_combo)
-        frow.addWidget(make_button("✔  حفظ وتطبيق الخط", self.save_font, "success"))
-        frow.addStretch(1)
-        fc.addWidget(fh); fc.addLayout(frow); fc.addWidget(self.font_preview)
+        frow.addWidget(make_button("✔  حفظ وتطبيق", self.save_font, "success"))
+        frow.addWidget(self.font_preview, 1)
         layout.addWidget(font_card)
         self.users = []
         self._sync_font_ui()
@@ -547,8 +543,8 @@ class UsersPage(QWidget):
     def _preview_font(self) -> None:
         fam = self.font_combo.currentData() or "Cairo"
         self.font_preview.setStyleSheet(
-            f'font-family: "{fam}"; font-size: 14px; font-weight: bold; color: #14284b; '
-            f'background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px;'
+            f'font-family: "{fam}"; font-size: 12px; font-weight: bold; color: #14284b; '
+            f'background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 10px;'
         )
 
     @safe
