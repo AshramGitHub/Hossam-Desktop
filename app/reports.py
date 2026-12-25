@@ -47,6 +47,7 @@ class Filters:
     position_id: int | None = None                  # العمل الإضافي (توزيعة أو عرض أو رد)
     date_from: date | None = None
     date_to: date | None = None
+    year: int | None = None                     # فلتر سريع بالسنة (مثلاً 2026)
     received_from: date | None = None
     received_to: date | None = None
     response_required: bool | None = None
@@ -187,6 +188,8 @@ def _apply_sql(query, R, A, fk: str, kind: str, f: Filters):
         query = query.where(R.date >= f.date_from)
     if f.date_to:
         query = query.where(R.date <= f.date_to)
+    if f.year:
+        query = query.where(R.date >= date(f.year, 1, 1), R.date <= date(f.year, 12, 31))
     if f.received_from:
         query = query.where(R.received_at >= _day_start(f.received_from))
     if f.received_to:

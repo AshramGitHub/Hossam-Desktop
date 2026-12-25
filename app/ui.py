@@ -1056,8 +1056,14 @@ class FilterPanel(QWidget):
             row.addLayout(self._labeled(label, w), 1)
         self.favorite = _combo([("الكل", None), ("⭐ المهمة للغاية فقط", True)])
         self.favorite.setMinimumWidth(165)
+        self.year = QComboBox(); self.year.setMinimumWidth(115)
+        self.year.addItem("كل السنوات", None)
         row2 = QHBoxLayout(); row2.setSpacing(12)
         row2.addWidget(self.d_range)
+        year_row = QHBoxLayout(); year_row.setContentsMargins(0, 0, 0, 0); year_row.setSpacing(6)
+        year_lbl = QLabel("السنة"); year_lbl.setObjectName("fieldLabel")
+        year_row.addWidget(year_lbl); year_row.addWidget(self.year)
+        row2.addLayout(year_row)
         fav_row = QHBoxLayout(); fav_row.setContentsMargins(0, 0, 0, 0); fav_row.setSpacing(6)
         fav_lbl = QLabel("المفضلة"); fav_lbl.setObjectName("fieldLabel")
         fav_row.addWidget(fav_lbl); fav_row.addWidget(self.favorite)
@@ -1095,7 +1101,7 @@ class FilterPanel(QWidget):
         self.kind_box.setVisible(kind_selector)
         self.reload_lists()
         self._combos = [self.kind_box, self.type, self.branch, self.department, self.person, self.position, self.origin,
-                        self.directed_to, self.outgoing, self.resp_req, self.resp_status, self.pres_state, self.attach, self.linked, self.favorite]
+                        self.directed_to, self.outgoing, self.resp_req, self.resp_status, self.pres_state, self.attach, self.linked, self.favorite, self.year]
         for combo in self._combos:
             combo.currentIndexChanged.connect(lambda _i: self._emit())
         self._ranges = [self.d_range, self.recv_range]
@@ -1154,6 +1160,7 @@ class FilterPanel(QWidget):
         ents = [(e.name, e.id) for e in sv.lookup_list("entity", False)]
         for combo in (self.origin, self.directed_to, self.outgoing):
             self._fill(combo, "كل الجهات", ents)
+        self._fill(self.year, "كل السنوات", [(str(y), y) for y in sv.available_years(self.kind or None)])
 
     def filters(self) -> reports.Filters:
         d_from, d_to = self.d_range.values()
@@ -1164,7 +1171,7 @@ class FilterPanel(QWidget):
             person_id=self.person.currentData(), position_id=self.position.currentData(),
             origin_entity_id=self.origin.currentData(), intended_entity_id=self.directed_to.currentData(),
             outgoing_entity_id=self.outgoing.currentData(),
-            date_from=d_from, date_to=d_to, received_from=r_from, received_to=r_to,
+            date_from=d_from, date_to=d_to, year=self.year.currentData(), received_from=r_from, received_to=r_to,
             response_required=self.resp_req.currentData(), response_status=self.resp_status.currentData() or "",
             presentation_state=self.pres_state.currentData() or "",
             has_attachments=self.attach.currentData(), has_links=self.linked.currentData(), favorites_only=bool(self.favorite.currentData()), scoped=True)       # scoped: نطاق العرض الموحّد
@@ -3881,6 +3888,54 @@ class BackupPage(QWidget):
         wrow.addWidget(make_button("أخذ نسخة أسبوعية الآن", self.weekly_now, "gray"))
         wl.addWidget(wh); wl.addWidget(wexp); wl.addWidget(self.weekly_dir); wl.addWidget(self.weekly_status); wl.addLayout(wrow)
         body.addWidget(weekly_card)
+
+        # ---- صيانة المرفقات ونقل المسارات (فحص الصحة + التحويل لمسار نسبي + استبدال المسار القديم بالجديد)
+        att_card = make_card(); al = QVBoxLayout(att_card); al.setContentsMargins(18, 14, 18, 14); al.setSpacing(8)
+        ah = QLabel("🔧  صيانة المرفقات ونقل المسارات (للمدير)"); ah.setObjectName("sectionTitle")
+        aexp = QLabel("لفحص المرفقات المكسورة أو تحويل مسارات المرفقات إلى مسارات نسبية بجانب مجلد البرنامج بحيث تعمل تلقائيًا عند نقل البرنامج "
+                      "ومجلد المرفقات معًا إلى السيرفر الأوفلاين. تُؤخذ نسخة احتياطية تلقائية قبل أي تعديل.")
+        aexp.setWordWrap(True)
+        arow1 = FlowLayout(None, 0, 8, 6)
+        arow1.addWidget(make_button("🔍  فحص صحة المرفقات", self.check_attachments_health, "primary"))
+        arow1.addWidget(make_button("🔄  تحويل المرفقات بجانب البرنامج إلى مسار نسبي", self.convert_to_relative, "success"))
+        self.att_broken_only = QCheckBox("عرض المفقودة فقط")
+        self.att_broken_only.setChecked(True)
+        self.att_broken_only.toggled.connect(self._render_att_health)
+        arow1.addWidget(self.att_broken_only)
+        self.att_health_lbl = QLabel("اضغط «فحص صحة المرفقات» لمعرفة حالة كل مرفقات المكاتبات والإشارات والطلعات.")
+        self.att_health_lbl.setWordWrap(True); self.att_health_lbl.setObjectName("pageSub")
+        self._att_health_items: list[dict] = []
+        self.att_table = QTableWidget(0, 6)
+        self.att_table.setHorizontalHeaderLabels(["الوحدة", "الرقم", "اسم المرفق", "النوع", "الحالة", "المسار المحسوب"])
+        self.att_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.att_table.verticalHeader().setVisible(False); self.att_table.setFixedHeight(190)
+        self.att_table.setVisible(False)
+        self._att_table_ctrl = ui_table.configure_table(
+            self.att_table, "maint_attachments", {0: 85, 1: 80, 2: 150, 3: 100, 4: 85, 5: 320},
+            sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
+        )
+        # استبدال بداية المسار القديم بالجديد (عند نقل البرنامج والمرفقات إلى مسار جديد على السيرفر)
+        rel_lbl = QLabel("تغيير مسار مجلد المرفقات (عند النقل من مكان قديم إلى مكان جديد على السيرفر):")
+        rel_lbl.setObjectName("fieldLabel")
+        self.old_prefix = QLineEdit(); self.old_prefix.setMinimumHeight(32)
+        self.old_prefix.setPlaceholderText(r"بداية المسار القديم، مثال:  G:\Work\المرفقات")
+        self.new_prefix = QLineEdit(); self.new_prefix.setMinimumHeight(32)
+        self.new_prefix.setPlaceholderText(r"المسار الجديد، مثال:  \\SERVER\Share\المرفقات  أو  ..\المرفقات")
+        self.relink_as_rel = QCheckBox("حفظ كمسار نسبي بجانب مجلد البرنامج (موصى به للنقل)")
+        self.relink_as_rel.setChecked(True)
+        pgrid = QFormLayout(); pgrid.setSpacing(6)
+        pgrid.addRow(QLabel("المسار القديم:"), self.old_prefix)
+        new_row = QHBoxLayout(); new_row.setSpacing(6)
+        new_row.addWidget(self.new_prefix, 1)
+        new_row.addWidget(make_button("استعراض...", self.browse_new_prefix, "gray"))
+        pgrid.addRow(QLabel("المسار الجديد:"), new_row)
+        arow2 = FlowLayout(None, 0, 8, 6)
+        arow2.addWidget(make_button("👁  معاينة التغيير", lambda: self.relink_prefix(False), "gray"))
+        arow2.addWidget(make_button("✔  تطبيق تغيير المسارات", lambda: self.relink_prefix(True), "success"))
+        al.addWidget(ah); al.addWidget(aexp); al.addLayout(arow1); al.addWidget(self.att_health_lbl); al.addWidget(self.att_table)
+        al.addWidget(rel_lbl); al.addLayout(pgrid); al.addWidget(self.relink_as_rel); al.addLayout(arow2)
+        body.addWidget(att_card)
+
         body.addWidget(users_card); body.addWidget(paths_card); body.addStretch()
         inner = QWidget(); inner.setObjectName("page"); inner.setLayout(body)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -4030,6 +4085,84 @@ class BackupPage(QWidget):
             sv.restore_backup(Path(folder))
         info(self, "تمت استعادة النسخة الاحتياطية بنجاح")
         self.restored.emit()
+
+    @safe
+    def check_attachments_health(self) -> None:
+        with busy_cursor():
+            res = sv.check_attachments_health()
+        self._att_health_items = res["items"]
+        self.att_health_lbl.setText(
+            f"الإجمالي: {res['total']}   |   ✅ سليم: {res['ok']}   |   ❌ مفقود/مكسور: {res['broken']}"
+            + (f"   |   🌐 روابط ويب: {res['urls']}" if res["urls"] else "")
+        )
+        self.att_health_lbl.setStyleSheet("color: #b91c1c; font-weight: bold;" if res["broken"] else "color: #15803d; font-weight: bold;")
+        self._render_att_health()
+
+    def _render_att_health(self) -> None:
+        if not self._att_health_items:
+            self.att_table.setVisible(False)
+            return
+        rows = [x for x in self._att_health_items if (not self.att_broken_only.isChecked()) or x["status"] == "broken"]
+        self.att_table.setVisible(bool(rows))
+        with self._att_table_ctrl.populating():
+            self.att_table.setRowCount(len(rows))
+            for i, x in enumerate(rows):
+                st_txt = "✅ سليم" if x["status"] == "ok" else "🌐 رابط" if x["status"] == "url" else "❌ مفقود"
+                vals = [x["unit"], x["number"], x["file_name"], x["mode"], st_txt, x["resolved"]]
+                for j, v in enumerate(vals):
+                    it = ui_table.make_item(v, ui_table.sort_key_text(v))
+                    if j == 4 and x["status"] == "broken":
+                        it.setForeground(QColor("#b91c1c"))
+                    self.att_table.setItem(i, j, it)
+
+    @safe
+    def convert_to_relative(self) -> None:
+        with busy_cursor():
+            pre = sv.convert_attachments_to_relative(apply=False)
+        if pre["matched"] == 0:
+            info(self, "لا توجد مرفقات ذات مسار مطلق داخل مجلد البرنامج أو بجانبه تحتاج إلى تحويل.\n"
+                       "إذا كانت المرفقات بمسار قديم مختلف، استخدم «تغيير مسار مجلد المرفقات» بالأسفل.")
+            return
+        if not ask(self, f"تم العثور على {pre['matched']} مرفق بجانب/داخل مجلد البرنامج (منها {pre['exists_after']} موجود فعليًا).\n"
+                         "سيتم تحويلها إلى مسارات نسبية (تعمل تلقائيًا عند نقل البرنامج ومجلد المرفقات معًا لأي سيرفر أو جهاز)، "
+                         "مع حفظ نسخة احتياطية سريعة تلقائيًا قبل التنفيذ.\n\nهل تريد المتابعة؟"):
+            return
+        with busy_cursor():
+            res = sv.convert_attachments_to_relative(apply=True)
+        info(self, f"تم تحويل {res['matched']} مرفق إلى مسارات نسبية بنجاح.\n"
+                   f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
+        self.check_attachments_health()
+
+    def browse_new_prefix(self) -> None:
+        from .database import BASE_DIR
+        folder = QFileDialog.getExistingDirectory(self, "اختر مجلد المرفقات الجديد", str(BASE_DIR.parent))
+        if folder:
+            self.new_prefix.setText(folder)
+
+    @safe
+    def relink_prefix(self, apply: bool) -> None:
+        old_p, new_p = self.old_prefix.text().strip(), self.new_prefix.text().strip()
+        to_rel = self.relink_as_rel.isChecked()
+        with busy_cursor():
+            pre = sv.relink_attachments_prefix(old_p, new_p, to_relative=to_rel, apply=False)
+        if pre["matched"] == 0:
+            info(self, "لم يطابق أي مرفق بداية المسار القديم المكتوبة.\nتأكد من كتابة بداية المسار كما تظهر في «فحص صحة المرفقات».")
+            return
+        sample_lines = "\n".join(f"• {'✅' if ok else '❌'} {dst}" for _src, dst, ok in pre["sample"][:5])
+        msg = (f"المرفقات المطابقة: {pre['matched']}\n"
+               f"✅ موجود فعليًا في المسار الجديد: {pre['exists_after']}\n"
+               f"❌ غير موجود في المسار الجديد: {pre['missing_after']}\n"
+               + (f"\nأمثلة للمسارات بعد التعديل:\n{sample_lines}" if sample_lines else ""))
+        if not apply:
+            info(self, "معاينة التغيير (لم يُعدَّل شيء بعد):\n\n" + msg)
+            return
+        if not ask(self, msg + "\n\nسيتم حفظ نسخة احتياطية سريعة تلقائيًا ثم تطبيق التغيير على قاعدة البيانات.\nهل تريد المتابعة؟"):
+            return
+        with busy_cursor():
+            res = sv.relink_attachments_prefix(old_p, new_p, to_relative=to_rel, apply=True)
+        info(self, f"تم تحديث {res['matched']} مرفق بنجاح (موجود فعليًا: {res['exists_after']}).\n"
+                   f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
+        self.check_attachments_health()
 
 
 class _IdleActivityFilter(QObject):
@@ -4370,6 +4503,10 @@ class MainWindow(QMainWindow):
         self.refresh_timer.start()
         from . import database as _db
         self._last_db_sig = _db.db_signature()
+        self._last_notif_sig = self._last_db_sig
+        self.notif_timer = QTimer(self); self.notif_timer.setInterval(15_000 if is_net else 8_000)
+        self.notif_timer.timeout.connect(self._poll_notifications_silent)
+        self.notif_timer.start()
         if security.can("backup"):
             QTimer.singleShot(500, self, self._run_startup_backups)
         self._update_backup_note()
@@ -4572,8 +4709,24 @@ class MainWindow(QMainWindow):
         except Exception:
             log.exception("تعذّر إنهاء الجلسة")
 
+    def _poll_notifications_silent(self) -> None:
+        """تحديث لحظي صامت (بدون صوت) لجرس الإشعارات والشارات وصفحة الإشعارات فور تغيّر القاعدة (فحص بصمة الملف فقط دون حمل)."""
+        if QApplication.activeModalWidget() is not None:
+            return
+        from . import database as _db
+        sig = _db.db_signature()
+        if sig == getattr(self, "_last_notif_sig", None):
+            return
+        self._last_notif_sig = sig
+        self._update_badges(generate=False)
+        idx = self.sidebar.currentRow()
+        if 0 <= idx < len(self.pages) and self.pages[idx][0] == "الإشعارات":
+            page = self.pages[idx][1]
+            if hasattr(page, "refresh"):
+                page.refresh()
+
     def closeEvent(self, event) -> None:       # noqa: N802
-        for timer in (getattr(self, "ping_timer", None), getattr(self, "refresh_timer", None)):
+        for timer in (getattr(self, "ping_timer", None), getattr(self, "refresh_timer", None), getattr(self, "notif_timer", None)):
             if timer is not None:
                 timer.stop()
         self._end_session()

@@ -2603,3 +2603,229 @@ def backup_status() -> dict:
             "last_weekly": last_weekly, "last_weekly_path": st.get("last_weekly_path", ""),
             "weekly_dir": auto_backup_dir(),
             "days_since_export": (clock.now() - last_export).days if last_export else None}
+
+
+# ---------------------------------------------------------------- صيانة المرفقات (فحص الصحة + ترحيل المسارات + التحويل لمسار نسبي)
+def _path_exists(target: str) -> bool:
+    try:
+        return Path(target).exists()
+    except OSError:
+        return False
+
+
+def _match_prefix_replace(raw_path: str, old_prefix: str, new_prefix: str) -> str | None:
+    """يستبدل بادئة المسار القديم بالجديد مع تجاهل فروق / و \\ وحالة الأحرف على ويندوز. يرجع None لو لم يطابق."""
+    raw = (raw_path or "").strip()
+    old_p = (old_prefix or "").strip()
+    if not raw or not old_p or links.is_url(raw):
+        return None
+    is_win_old = os.name == "nt" or (len(old_p) >= 2 and old_p[1] == ":") or old_p.startswith("\\\\") or (len(raw) >= 2 and raw[1] == ":") or raw.startswith("\\\\")
+    old_sep = "\\" if is_win_old else "/"
+    raw_n = raw.replace("/", "\\") if is_win_old else raw.replace("\\", "/")
+    old_n = (old_p.replace("/", "\\") if is_win_old else old_p.replace("\\", "/")).rstrip(old_sep)
+    cmp_raw = raw_n.lower() if is_win_old else raw_n
+    cmp_old = old_n.lower() if is_win_old else old_n
+    if cmp_raw == cmp_old:
+        tail = ""
+    elif cmp_raw.startswith(cmp_old + old_sep):
+        tail = raw_n[len(old_n):]
+    else:
+        return None
+    new_s = (new_prefix or "").strip()
+    is_win_new = os.name == "nt" or (len(new_s) >= 2 and new_s[1] == ":") or new_s.startswith("\\\\")
+    new_sep = "\\" if is_win_new else "/"
+    new_n = (new_s.replace("/", "\\") if is_win_new else new_s.replace("\\", "/")).rstrip(new_sep)
+    tail_n = tail.replace("\\", new_sep).replace("/", new_sep)
+    return new_n + tail_n
+
+
+def check_attachments_health() -> dict:
+    """يفحص جميع مرفقات المكاتبات والإشارات وكشوف طاقم الطلعات ويرجع السليم والمفقود والروابط الخارجية (للمدير)."""
+    require("backup")
+    items: list[dict] = []
+    ok_cnt = broken_cnt = url_cnt = 0
+    with Session() as s:
+        for kind in KINDS:
+            spec = _spec(kind)
+            R, A, fk_name = spec["record"], spec["attachment"], spec["fk"]
+            fk_col = getattr(A, fk_name)
+            rows = s.execute(select(A, R.number, R.title).join(R, R.id == fk_col).where(R.is_deleted.is_(False)).order_by(A.id.desc())).all()
+            for att, rec_num, rec_title in rows:
+                att_kind = getattr(att, "kind", "link") or "link"
+                store = getattr(att, "store", "") or ""
+                try:
+                    resolved = astore.target_for(att_kind, store, att.file_path)
+                    err = ""
+                except AppError as e:
+                    resolved, err = att.file_path, str(e)
+                if links.is_url(resolved):
+                    status, exists = "url", True
+                    url_cnt += 1
+                elif err:
+                    status, exists = "broken", False
+                    broken_cnt += 1
+                else:
+                    exists = _path_exists(resolved)
+                    status = "ok" if exists else "broken"
+                    if exists:
+                        ok_cnt += 1
+                    else:
+                        broken_cnt += 1
+                mode = ("منسوخ" if att_kind != "link" else "نسبي للبرنامج" if store == astore.STORE_RELATIVE
+                        else f"مخزن ({store})" if store else "رابط ويب" if status == "url" else "مسار مطلق")
+                items.append({
+                    "kind": kind, "unit": spec["one"], "att_id": att.id, "record_id": getattr(att, fk_name),
+                    "number": rec_num or "", "title": rec_title or "", "file_name": att.file_name or "",
+                    "mode": mode, "stored": att.file_path or "", "resolved": resolved,
+                    "status": status, "exists": exists, "error": err,
+                })
+        # كشوف طاقم الطلعات
+        from .database import Voyage
+        for v in s.scalars(select(Voyage).where(Voyage.is_deleted.is_(False), Voyage.crew_list_link != "")).all():
+            raw = (v.crew_list_link or "").strip()
+            resolved = astore.resolve_relative(raw) if raw.startswith(("./", "../", ".\\", "..\\")) else raw
+            if links.is_url(resolved):
+                status, exists = "url", True; url_cnt += 1
+            else:
+                exists = _path_exists(resolved)
+                status = "ok" if exists else "broken"
+                ok_cnt += int(exists); broken_cnt += int(not exists)
+            items.append({
+                "kind": "voyage", "unit": "طلعة إبحار", "att_id": v.id, "record_id": v.id,
+                "number": v.item_number or str(v.id), "title": v.name or "", "file_name": "كشف الطاقم",
+                "mode": "نسبي للبرنامج" if raw.startswith(("./", "../", ".\\", "..\\")) else "مسار مطلق",
+                "stored": raw, "resolved": resolved, "status": status, "exists": exists, "error": "",
+            })
+    return {"total": len(items), "ok": ok_cnt, "broken": broken_cnt, "urls": url_cnt, "items": items}
+
+
+def convert_attachments_to_relative(apply: bool = False) -> dict:
+    """يحوّل المرفقات ذات المسار المطلق الواقعة داخل مجلد البرنامج أو بجانبه (المجلد الأب) إلى مسار نسبي (store='relative')
+    بحيث تعمل تلقائيًا عند نقل البرنامج ومجلد المرفقات معًا إلى السيرفر أو أي مكان آخر."""
+    require("backup")
+    changes: list[tuple] = []
+    skipped = 0
+    with Session() as s:
+        for kind in KINDS:
+            spec = _spec(kind)
+            A = spec["attachment"]
+            for att in s.scalars(select(A).where(A.kind == "link")).all():
+                if att.store == astore.STORE_RELATIVE:
+                    continue
+                resolved = astore.display(att)
+                rel = astore.to_relative_to_app(resolved)
+                if rel is not None:
+                    changes.append((kind, att.id, att.file_path, astore.STORE_RELATIVE, rel, astore.resolve_relative(rel)))
+                else:
+                    skipped += 1
+        from .database import Voyage
+        for v in s.scalars(select(Voyage).where(Voyage.is_deleted.is_(False), Voyage.crew_list_link != "")).all():
+            raw = (v.crew_list_link or "").strip()
+            if raw.startswith(("./", "../", ".\\", "..\\")):
+                continue
+            rel = astore.to_relative_to_app(raw)
+            if rel is not None:
+                rel_s = rel if rel.startswith("../") else "./" + rel
+                changes.append(("voyage", v.id, raw, "", rel_s, astore.resolve_relative(rel_s)))
+    exists_after = sum(1 for c in changes if _path_exists(c[5]))
+    backup = None
+    if apply and changes:
+        backup = quick_backup()
+        with Session() as s, s.begin():
+            for kind, row_id, _old, new_store, new_path, _res in changes:
+                if kind == "voyage":
+                    from .database import Voyage
+                    v = s.get(Voyage, row_id)
+                    if v is not None:
+                        v.crew_list_link = new_path
+                else:
+                    att = s.get(_spec(kind)["attachment"], row_id)
+                    if att is not None:
+                        att.store = new_store
+                        att.file_path = new_path
+            _audit(s, "attachments_to_relative", "maintenance", None, {"المحول": len(changes), "موجود": exists_after})
+    return {"applied": apply, "matched": len(changes), "exists_after": exists_after, "skipped": skipped, "backup": backup}
+
+
+def relink_attachments_prefix(old_prefix: str, new_prefix: str, *, to_relative: bool = False, apply: bool = False) -> dict:
+    """يستبدل بادئة المسار القديم بالجديد في جميع المرفقات (المكاتبات والإشارات وكشوف الطلعات).
+    مع to_relative=True يحوّل المسار الناتج إلى مسار نسبي بجانب مجلد البرنامج (store='relative') متى أمكن."""
+    require("backup")
+    old_p = (old_prefix or "").strip()
+    new_p = (new_prefix or "").strip()
+    if not old_p:
+        raise AppError("اكتب بداية المسار القديم أولًا (مثل G:\\Work\\المرفقات).")
+    if not new_p:
+        raise AppError("اكتب المسار الجديد أو اختر المجلد الجديد.")
+    changes: list[tuple] = []
+    with Session() as s:
+        for kind in KINDS:
+            spec = _spec(kind)
+            A = spec["attachment"]
+            for att in s.scalars(select(A).where(A.kind == "link")).all():
+                current_full = astore.display(att)
+                replaced = _match_prefix_replace(current_full, old_p, new_p)
+                if replaced is None:
+                    replaced = _match_prefix_replace(att.file_path, old_p, new_p)
+                if replaced is None:
+                    continue
+                new_store, new_val = "", replaced
+                if to_relative:
+                    rel = astore.to_relative_to_app(replaced)
+                    if rel is not None:
+                        new_store, new_val = astore.STORE_RELATIVE, rel
+                    elif replaced.replace("\\", "/").startswith(("./", "../")):
+                        new_store, new_val = astore.STORE_RELATIVE, replaced.replace("\\", "/")
+                else:
+                    hit = astore.classify_link(replaced)
+                    if hit is not None:
+                        new_store, new_val = hit
+                resolved = astore.display_for("link", new_store, new_val)
+                changes.append((kind, att.id, current_full, new_store, new_val, resolved))
+        from .database import Voyage
+        for v in s.scalars(select(Voyage).where(Voyage.is_deleted.is_(False), Voyage.crew_list_link != "")).all():
+            replaced = _match_prefix_replace(v.crew_list_link, old_p, new_p)
+            if replaced is None:
+                continue
+            new_val = replaced
+            if to_relative:
+                rel = astore.to_relative_to_app(replaced)
+                if rel is not None:
+                    new_val = rel if rel.startswith("../") else "./" + rel
+            resolved = astore.resolve_relative(new_val) if new_val.startswith(("./", "../", ".\\", "..\\")) else new_val
+            changes.append(("voyage", v.id, v.crew_list_link, "", new_val, resolved))
+    exists_after = sum(1 for c in changes if _path_exists(c[5]))
+    backup = None
+    if apply and changes:
+        backup = quick_backup()
+        with Session() as s, s.begin():
+            for kind, row_id, _old, new_store, new_val, _res in changes:
+                if kind == "voyage":
+                    from .database import Voyage
+                    v = s.get(Voyage, row_id)
+                    if v is not None:
+                        v.crew_list_link = new_val
+                else:
+                    att = s.get(_spec(kind)["attachment"], row_id)
+                    if att is not None:
+                        att.store = new_store
+                        att.file_path = new_val
+            _audit(s, "attachments_relink", "maintenance", None,
+                   {"القديم": old_p, "الجديد": new_p, "نسبي": to_relative, "المعدل": len(changes), "موجود": exists_after})
+    return {"applied": apply, "matched": len(changes), "exists_after": exists_after, "missing_after": len(changes) - exists_after,
+            "backup": backup, "sample": [(c[2], c[5], _path_exists(c[5])) for c in changes[:8]]}
+
+
+def available_years(kind: str | None = None) -> list[int]:
+    """السنوات الموجودة فعليًا في المكاتبات/الإشارات (مرتبة تنازليًا) لفلتر السنة السريع."""
+    require("view")
+    years: set[int] = {clock.now().year}
+    kinds = [kind] if kind in KINDS else list(KINDS)
+    with Session() as s:
+        for k in kinds:
+            R = _spec(k)["record"]
+            for d in s.scalars(select(R.date).where(R.is_deleted.is_(False), R.date.is_not(None))).all():
+                if d is not None:
+                    years.add(d.year)
+    return sorted(years, reverse=True)
+
