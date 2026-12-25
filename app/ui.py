@@ -2461,8 +2461,8 @@ class CorrespondenceDialog(QDialog):
         rid = sv.save(data, self.cid, self.new_links, self.removed_ids, self.kind, self.link_ids, None, targets, tasks,
                       self.loaded_at if self.cid else None)
         problems = self.visit_box.apply(rid) + self.voyage_box.apply(rid)      # ربط/فك الزيارات والطلعات بعد حفظ السجل
-        info(self, (f"تم تحديث ال{self.one} بنجاح" if self.cid else f"تم حفظ ال{self.one} بنجاح")
-             + (("\n\nتعذّر ربط الزيارة:\n" + "\n".join(dict.fromkeys(problems))) if problems else ""))
+        if problems:
+            warn(self, "تم الحفظ، لكن تعذّر ربط بعض العناصر:\n" + "\n".join(dict.fromkeys(problems)))
         self.accept()
 
 
