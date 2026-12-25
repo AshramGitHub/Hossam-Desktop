@@ -901,10 +901,10 @@ def _after_ui_attachment_open(widget, att) -> None:
 
 
 def open_record_attachments(parent, rid: int, kind: str, include_related: bool = True) -> None:
-    """الإجراء الافتراضي عند الضغط على سجل من الجداول: فتح مرفقه مباشرة (لو له مرفق واحد فقط ولا مرفقات للمرتبطة به).
-    - حساب القائد فقط: يعلّم السجل «Seen by CO»، ولو عليه توزيعة إلكترونية معلّقة يفتح جميع مرفقاته ويؤكّدها تلقائيًا.
-    - باقي الحسابات: فتح المرفق من المكاتبات/الإشارات للمشاهدة فقط ولا يسمّع في التوزيع الإلكتروني (لازم من صفحة التوزيعات الإلكترونية)."""
-    from . import distribution
+    """الإجراء الافتراضي عند الضغط على سجل من الجداول:
+    - إذا كان للسجل مرفق واحد فقط (ولا مرفقات للمرتبطة به): يُفتح مباشرةً.
+    - إذا كان له أكثر من مرفق: تظهر نافذة اختيار المرفق (لا تُفتح كل المرفقات مرة واحدة أبدًا).
+    - حساب القائد فقط: يعلّم السجل «Seen by CO»، ويؤكّد التوزيعة الإلكترونية تلقائيًا بعد فتح جميع مرفقات السجل واحدًا تلو الآخر."""
     groups = []
     own = sv.list_attachments(rid, kind)
     if own:
@@ -920,25 +920,26 @@ def open_record_attachments(parent, rid: int, kind: str, include_related: bool =
         info(parent, "لا توجد مرفقات لهذا السجل.\nلإضافة مرفق استخدم زر «تعديل».")
         return
     is_co = sv.is_current_commander()
-    if is_co and own and total == len(own) and distribution.has_pending_mine(kind, rid):
-        res = distribution.open_and_confirm(kind, rid)
-        sv.record_commander_view(rid, kind)
-        if res.get("confirmed"):
-            cnt = res.get("opened_count", 1)
-            toast(parent, f"تم فتح جميع المرفقات ({cnt}) وتأكيد الاطلاع تلقائيًا" if cnt > 1 else "تم فتح المرفق وتأكيد الاطلاع تلقائيًا")
-    elif total == 1:
+    if total == 1:
         att = groups[0][1][0]
         sv.open_attachment(att, record_dist_open=is_co)
         _after_ui_attachment_open(parent, att)
     else:
-        RecordFilesDialog(parent, groups).exec()
+        RecordFilesDialog(parent, groups, kind=kind, record_id=rid).exec()
 
 
 class RecordFilesDialog(QDialog):
-    """اختيار المرفق المراد فتحه: مرفقات السجل ومرفقات السجلات المرتبطة به (الوارد/الصادر) في قائمة واحدة."""
-    def __init__(self, parent, groups: list):
+    """اختيار المرفق المراد فتحه: مرفقات السجل ومرفقات السجلات المرتبطة به (الوارد/الصادر) في قائمة واحدة.
+    يدعم أيضًا وضع التوزيع الإلكتروني (distribution_mode=True) حيث تُفتح المرفقات واحدًا تلو الآخر ولا يُؤكَّد الاطلاع إلا بعد فتحها جميعًا."""
+    def __init__(self, parent, groups: list, *, distribution_mode: bool = False,
+                 kind: str = "", record_id: int = 0, on_change=None):
         super().__init__(parent)
+        from . import distribution
+        self.distribution_mode = distribution_mode
+        self.kind, self.record_id, self.on_change = kind, record_id, on_change
         self.setWindowTitle("اختر المرفق المراد فتحه"); self.resize(620, 420)
+        opened_ids = distribution.opened_attachment_ids_ui(kind, record_id) if (kind and record_id) else set()
+        self._items_by_att: dict[int, QListWidgetItem] = {}
         self.list = QListWidget()
         for title, files in groups:
             head = QListWidgetItem(f"▼  {title}")
@@ -946,10 +947,16 @@ class RecordFilesDialog(QDialog):
             font = head.font(); font.setBold(True); head.setFont(font)
             self.list.addItem(head)
             for att in files:
-                item = QListWidgetItem(f"      📎  {att.file_name or sv.attachment_display(att)}")
+                name = att.file_name or sv.attachment_display(att)
+                is_done = getattr(att, "id", None) in opened_ids
+                item = QListWidgetItem(f"      ✔  {name}  (تم الفتح)" if is_done else f"      📎  {name}")
                 item.setData(Qt.ItemDataRole.UserRole, att)
                 item.setToolTip(sv.attachment_display(att))
+                if is_done:
+                    item.setForeground(QColor("#15803d"))
                 self.list.addItem(item)
+                if getattr(att, "id", None) is not None:
+                    self._items_by_att[att.id] = item
         self.list.itemDoubleClicked.connect(lambda _i: self.open_selected())
         quick = QHBoxLayout()                                    # اختيار واضح بزر لكل مرفق وحيد (الوارد / الصادر)
         for title, files in groups:
@@ -959,13 +966,38 @@ class RecordFilesDialog(QDialog):
         row.addWidget(make_button("📎  فتح المرفق المحدد", self.open_selected, "gray"))
         row.addStretch(); row.addWidget(make_button("إغلاق", self.accept, "gray"))
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("لهذا السجل أكثر من مرفق. اختر ما تريد فتحه:"))
+        hint = ("لهذا السجل أكثر من مرفق. اختر المرفق المراد فتحه (يجب فتح جميع مرفقات السجل لتأكيد الاطلاع في التوزيع الإلكتروني):"
+                if distribution_mode else "لهذا السجل أكثر من مرفق. اختر ما تريد فتحه:")
+        lbl = QLabel(hint); lbl.setWordWrap(True)
+        layout.addWidget(lbl)
         layout.addLayout(quick)
         layout.addWidget(self.list, 1); layout.addLayout(row)
 
+    def _mark_opened(self, att) -> None:
+        item = self._items_by_att.get(getattr(att, "id", None))
+        if item is not None:
+            name = att.file_name or sv.attachment_display(att)
+            item.setText(f"      ✔  {name}  (تم الفتح)")
+            item.setForeground(QColor("#15803d"))
+
     @safe
     def _open(self, att) -> None:
-        sv.open_attachment(att)
+        if self.distribution_mode and self.kind and self.record_id:
+            from . import distribution
+            distribution.open_distribution_attachment(self.kind, self.record_id, att.id)
+            sv.record_commander_view(self.record_id, self.kind)
+            self._mark_opened(att)
+            res = distribution.note_attachment_opened_ui(self.kind, self.record_id, att.id)
+            if res and res.get("confirmed"):
+                cnt = res.get("total_count", 1)
+                toast(self, f"تم فتح جميع المرفقات ({cnt}) وتأكيد الاطلاع تلقائيًا" if cnt > 1 else "تم فتح المرفق وتأكيد الاطلاع تلقائيًا")
+            elif res and res.get("remaining"):
+                toast(self, f"تم فتح {res['opened_count']} من {res['total_count']} مرفقات — افتح المتبقية ({res['remaining']}) لتأكيد الاطلاع تلقائيًا", "info")
+            if self.on_change:
+                QTimer.singleShot(0, self.on_change)
+            return
+        sv.open_attachment(att, record_dist_open=sv.is_current_commander())
+        self._mark_opened(att)
         _after_ui_attachment_open(self, att)
 
     @safe
@@ -975,8 +1007,7 @@ class RecordFilesDialog(QDialog):
         if att is None:
             info(self, "اختر مرفقًا من القائمة أولًا.")
             return
-        sv.open_attachment(att)
-        _after_ui_attachment_open(self, att)
+        self._open(att)
 
 
 class FilterPanel(QWidget):

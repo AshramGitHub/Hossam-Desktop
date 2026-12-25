@@ -87,6 +87,14 @@ def note_attachment_opened_ui(kind: str, record_id: int, attachment_id: int) -> 
     return {"confirmed": confirmed, "opened_count": len(all_ids), "total_count": len(all_ids), "remaining": 0}
 
 
+def opened_attachment_ids_ui(kind: str, record_id: int) -> set[int]:
+    """معرّفات المرفقات التي فتحها الحساب الحالي في هذه الجلسة لهذا السجل (لتمييزها في نافذة اختيار المرفقات)."""
+    me = security.current()
+    if me is None:
+        return set()
+    return set(_SESSION_OPENED_ATTS.get((me.id, kind, record_id), ()))
+
+
 def _actor(s, me) -> User:
     """صف المستخدم الحالي من القاعدة (فعّال). يمنع الاستمرار بحساب عُطّل أثناء الجلسة."""
     user = s.get(User, me.id)

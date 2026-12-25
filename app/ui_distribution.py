@@ -152,7 +152,10 @@ class DistributionGroupCard(QFrame):
 
     @safe
     def open_from_card(self) -> None:
-        """ضغطة واحدة: لو التوزيعة موجّهة لحسابي: افتح جميع المرفقات، وإن نجح الفتح سُجّل اطلاعي تلقائيًا. غير ذلك: فتح عادي للمشاهدة بلا تسجيل اطلاع."""
+        """ضغطة واحدة: لو التوزيعة موجّهة لحسابي:
+        - مرفق واحد: يُفتح مباشرةً ويُسجَّل الاطلاع تلقائيًا.
+        - أكثر من مرفق: تظهر نافذة اختيار المرفق (لا تُفتح كلها مرة واحدة)، ويُسجَّل الاطلاع تلقائيًا بعد فتح جميع المرفقات واحدًا تلو الآخر.
+        غير ذلك: فتح عادي للمشاهدة بلا تسجيل اطلاع."""
         kind, rid = self.group["kind"], self.group["record_id"]
         win = self.window()
         on_change = self.on_change
@@ -161,13 +164,20 @@ class DistributionGroupCard(QFrame):
             open_record_attachments(win, rid, kind)
             toast(win, "تم فتح المرفق للمشاهدة فقط — هذه التوزيعة غير موجّهة لحسابك المرتبط", "info")
             return
+        own = sv.list_attachments(rid, kind)
+        if not own:
+            info(win, dist_rules.MESSAGES[dist_rules.NO_ATTACHMENT])
+            return
+        if len(own) > 1:
+            from .ui import RecordFilesDialog, _group_title
+            RecordFilesDialog(win, [(_group_title(self.group["rtype"], self.group["number"]), own)],
+                              distribution_mode=True, kind=kind, record_id=rid, on_change=on_change).exec()
+            return
         res = distribution.open_and_confirm(kind, rid)
         sv.record_commander_view(rid, kind)
         if res.get("confirmed"):
             from .ui import toast
-            cnt = res.get("opened_count", 1)
-            msg = f"تم فتح جميع المرفقات ({cnt}) وتأكيد الاطلاع تلقائيًا" if cnt > 1 else "تم فتح المرفق وتأكيد الاطلاع تلقائيًا"
-            toast(win, msg)
+            toast(win, "تم فتح المرفق وتأكيد الاطلاع تلقائيًا")
         QTimer.singleShot(0, on_change)
 
     def _set_open(self, on: bool) -> None:
@@ -260,13 +270,13 @@ class DistributionGroupCard(QFrame):
         if not files:
             info(self, "لا يوجد مرفق لهذا السجل.")
             return
-        if len(files) == 1:
-            att = files[0]
-        else:
-            name, ok = QInputDialog.getItem(self, "فتح مرفق", "اختر المرفق:", [f["name"] for f in files], 0, False)
-            if not ok:
-                return
-            att = files[[f["name"] for f in files].index(name)]
+        if len(files) > 1:
+            own = sv.list_attachments(r["record_id"], r["kind"])
+            from .ui import RecordFilesDialog, _group_title
+            RecordFilesDialog(self.window(), [(_group_title(self.group["rtype"], self.group["number"]), own)],
+                              distribution_mode=True, kind=r["kind"], record_id=r["record_id"], on_change=self.on_change).exec()
+            return
+        att = files[0]
         win = self.window()
         on_change = self.on_change
         distribution.open_distribution_attachment(r["kind"], r["record_id"], att["id"])
