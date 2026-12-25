@@ -135,49 +135,49 @@ class BackgroundDialog(QDialog):
         x = min(0.0, max(w - sw, w / 2 - self.SHIP_X * sw))
         y = h - sh
         p.drawPixmap(QRectF(x, y, sw, sh), self._bg, QRectF(self._bg.rect()))
-        shade = QLinearGradient(0, 0, 0, h)           # إضاءة خفيفة جدًا تحافظ على وضوح صورة المركب
-        shade.setColorAt(0, QColor(248, 250, 252, 26)); shade.setColorAt(1, QColor(15, 23, 42, 10))
+        shade = QLinearGradient(0, 0, 0, h)           # تعتيم خفيف جدًا يحافظ على وضوح صورة المركب
+        shade.setColorAt(0, QColor(15, 23, 42, 22)); shade.setColorAt(1, QColor(15, 23, 42, 34))
         p.fillRect(self.rect(), shade)
 
-    def make_card(self, width: int = 430) -> tuple[QFrame, QVBoxLayout]:
-        """كارت فاتح شفاف وخفيف داخل منطقة تمرير معزولة بالـ objectName (تبقى صورة المركب واضحة والنصوص سهلة القراءة)."""
+    def make_card(self, width: int = 470) -> tuple[QFrame, QVBoxLayout]:
+        """كارت زجاجي داكن شفاف (أزرق رمادي) مع حدود بيضاء خفيفة وعنوان أبيض/ذهبي فوق صورة المركب."""
         from PySide6.QtWidgets import QScrollArea, QSizePolicy
         card = QFrame(); card.setObjectName("loginCard")
-        card.setMinimumWidth(min(340, width))
+        card.setMinimumWidth(min(360, width))
         card.setMaximumWidth(width)
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         card.setStyleSheet(
-            "QFrame#loginCard { background: rgba(255, 255, 255, 212); border-radius: 20px; "
-            "border: 1.5px solid rgba(255, 255, 255, 240); }"
-            "QFrame#loginCard QLabel { color: #334155; background: transparent; }"
-            "QFrame#loginCard QLabel#fieldLabel { color: #1e293b; font-size: 13px; font-weight: bold; }"
-            "QFrame#loginCard QLabel#warn { color: #dc2626; font-weight: bold; }"
-            "QFrame#loginCard QLineEdit { background: rgba(255, 255, 255, 245); color: #0f172a; border: 1.5px solid #cbd5e1; "
-            "border-radius: 8px; padding: 6px 10px; min-height: 22px; }"
+            "QFrame#loginCard { background: rgba(56, 68, 86, 178); border-radius: 18px; "
+            "border: 1.5px solid rgba(255, 255, 255, 175); }"
+            "QFrame#loginCard QLabel { color: #f8fafc; background: transparent; }"
+            "QFrame#loginCard QLabel#fieldLabel { color: #ffffff; font-size: 13px; font-weight: bold; }"
+            "QFrame#loginCard QLabel#warn { color: #fecaca; font-weight: bold; }"
+            "QFrame#loginCard QLineEdit { background: #ffffff; color: #0f172a; border: 1.5px solid rgba(203, 213, 225, 220); "
+            "border-radius: 8px; padding: 6px 12px; min-height: 22px; }"
             "QFrame#loginCard QLineEdit:focus { border: 2px solid #2563eb; background: #ffffff; }"
             "QFrame#loginCard QPushButton { background: #1d4ed8; color: #ffffff; border: none; border-radius: 9px; padding: 8px 16px; font-weight: bold; }"
-            "QFrame#loginCard QPushButton#success { background: #15803d; color: #ffffff; }"
-            "QFrame#loginCard QPushButton#success:hover { background: #166534; }"
+            "QFrame#loginCard QPushButton#success { background: #167e3c; color: #ffffff; font-size: 16px; }"
+            "QFrame#loginCard QPushButton#success:hover { background: #146c34; }"
             "QFrame#loginCard QPushButton#orange { background: #d97706; color: #ffffff; }"
             "QFrame#loginCard QPushButton#orange:hover { background: #b45309; }"
-            "QFrame#loginCard QPushButton#gray { background: rgba(241, 245, 249, 235); color: #1e293b; border: 1px solid #cbd5e1; }"
+            "QFrame#loginCard QPushButton#gray { background: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; font-size: 14px; }"
             "QFrame#loginCard QPushButton#gray:hover { background: #e2e8f0; }"
         )
         shadow = QGraphicsDropShadowEffect(card)
-        shadow.setBlurRadius(28); shadow.setOffset(0, 6); shadow.setColor(QColor(15, 23, 42, 55))
+        shadow.setBlurRadius(28); shadow.setOffset(0, 8); shadow.setColor(QColor(15, 23, 42, 95))
         card.setGraphicsEffect(shadow)
-        lay = QVBoxLayout(card); lay.setContentsMargins(26, 18, 26, 18); lay.setSpacing(10)
+        lay = QVBoxLayout(card); lay.setContentsMargins(30, 22, 30, 24); lay.setSpacing(10)
         title = QLabel(BRAND_TITLE); title.setAlignment(Qt.AlignmentFlag.AlignCenter); title.setWordWrap(True)
-        title.setStyleSheet("font-size: 17px; font-weight: bold; color: #14284b; background: transparent;")
+        title.setStyleSheet("font-size: 17px; font-weight: bold; color: #ffffff; background: transparent;")
         ship = QLabel(BRAND_SHIP); ship.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ship.setStyleSheet("font-size: 22px; font-weight: bold; color: #b45309; background: transparent;")
-        line = QFrame(); line.setFixedHeight(2); line.setStyleSheet("background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 transparent, stop:0.2 #d97706, stop:0.8 #d97706, stop:1 transparent); border: none;")
-        lay.addWidget(title); lay.addWidget(ship); lay.addWidget(line); lay.addSpacing(2)
+        ship.setStyleSheet("font-size: 24px; font-weight: bold; color: #f6c967; background: transparent;")
+        line = QFrame(); line.setFixedHeight(2); line.setStyleSheet("background: #f6c967; border: none;")
+        lay.addWidget(title); lay.addWidget(ship); lay.addWidget(line); lay.addSpacing(6)
 
         # منطقة تمرير شفافة (معزولة بالمعرّف scrollHost فلا ترث الحقول والأزرار الشفافية أبدًا)
         scroll_host = QWidget(); scroll_host.setObjectName("scrollHost")
         scroll_host.setStyleSheet("QWidget#scrollHost { background: transparent; }")
-        sh = QVBoxLayout(scroll_host); sh.setContentsMargins(16, 10, 16, 10); sh.setSpacing(8)
+        sh = QVBoxLayout(scroll_host); sh.setContentsMargins(16, 18, 16, 10); sh.setSpacing(8)
         sh.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         sh.addStretch(1)
         scroll = QScrollArea(); scroll.setObjectName("loginScroll")
@@ -191,16 +191,16 @@ class BackgroundDialog(QDialog):
 
         outer = QVBoxLayout(self); outer.setContentsMargins(16, 12, 16, 12); outer.setSpacing(6)
         outer.addWidget(scroll, 1)
-        # التوقيع وحقوق النشر والإصدار أسفل الصورة (فاتح وخفيف)
+        # التوقيع وحقوق النشر والإصدار أسفل الصورة (شريط داكن أنيق بنص ذهبي وأبيض)
         footer = QFrame(); footer.setObjectName("loginFooter")
         footer.setStyleSheet(
-            "QFrame#loginFooter { background: rgba(255, 255, 255, 195); border: 1px solid rgba(255, 255, 255, 230); border-radius: 12px; } "
-            "QFrame#loginFooter QLabel { color: #334155; background: transparent; }"
+            "QFrame#loginFooter { background: rgba(20, 32, 52, 200); border: 1px solid rgba(255, 255, 255, 45); border-radius: 14px; } "
+            "QFrame#loginFooter QLabel { color: #f1f5f9; background: transparent; }"
         )
-        fl = QVBoxLayout(footer); fl.setContentsMargins(18, 5, 18, 5); fl.setSpacing(0)
+        fl = QVBoxLayout(footer); fl.setContentsMargins(22, 6, 22, 6); fl.setSpacing(2)
         dev = QLabel(DEVELOPER); dev.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-        dev.setAlignment(Qt.AlignmentFlag.AlignCenter); dev.setStyleSheet("font-size: 13px; font-weight: bold; color: #14284b;")
-        cr = QLabel(COPYRIGHT); cr.setAlignment(Qt.AlignmentFlag.AlignCenter); cr.setStyleSheet("font-size: 11px; color: #475569;")
+        dev.setAlignment(Qt.AlignmentFlag.AlignCenter); dev.setStyleSheet("font-size: 13px; font-weight: bold; color: #f6c967;")
+        cr = QLabel(COPYRIGHT); cr.setAlignment(Qt.AlignmentFlag.AlignCenter); cr.setStyleSheet("font-size: 11px; color: #f1f5f9;")
         fl.addWidget(dev); fl.addWidget(cr)
         outer.addWidget(footer, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
         return card, lay
@@ -220,14 +220,14 @@ class LoginDialog(BackgroundDialog):
         self.password = _password_edit(); self.password.setPlaceholderText("كلمة المرور"); self.password.setMinimumHeight(40)
         self.err = _error_label()
         enter = make_button("دخول", self.try_login, "success"); enter.setMinimumHeight(44)
-        enter.setStyleSheet("QPushButton { font-size: 17px; }")
-        card, lay = self.make_card(430)
+        exit_btn = make_button("خروج", self.reject, "gray"); exit_btn.setMinimumHeight(44)
+        card, lay = self.make_card(470)
         lay.addLayout(self.field("اسم المستخدم", self.username))
         lay.addSpacing(6)
         lay.addLayout(self.field("كلمة المرور", self.password))
         lay.addWidget(self.err)
-        btns = QHBoxLayout()
-        btns.addWidget(enter, 3); btns.addWidget(make_button("خروج", self.reject, "gray"), 1)
+        btns = QHBoxLayout(); btns.setSpacing(10)
+        btns.addWidget(enter, 3); btns.addWidget(exit_btn, 1)
         lay.addLayout(btns)
         self.username.returnPressed.connect(self.password.setFocus)
         self.password.returnPressed.connect(self.try_login)
