@@ -58,32 +58,39 @@ def _norm_case_path(p: str) -> str:
     return s.rstrip("/")
 
 
+def _is_unc(p: str) -> bool:
+    return (p or "").startswith("\\\\")
+
+
 def to_relative_to_app(link: str, base_dir=None) -> str | None:
-    """إن كان المسار الكامل داخل مجلد البرنامج (BASE_DIR) أو داخل المجلد الأب المشترك له (بجانبه، مثل مجلد المرفقات فوق/بجانب البرنامج)،
-    يرجع المسار النسبي بصيغة POSIX (مثل ../المرفقات/2026/a.pdf)؛ وإلا None."""
+    """إن كان المسار الكامل داخل مجلد البرنامج (BASE_DIR) أو داخل المجلد الأب المشترك له (بجانبه، مثل مجلد المرفقات فوق/بجانب البرنامج،
+    بما في ذلك جذر مشاركة الشبكة \\\\SERVER\\Share)، يرجع المسار النسبي بصيغة POSIX (مثل ../المرفقات/2026/a.pdf)؛ وإلا None."""
     s = (link or "").strip()
     if not s or not paths.is_absolute_path(s):
         return None
-    base = (base_dir or database.BASE_DIR).resolve()
-    parent = base.parent
-    # لا نسمح بأن يكون المجلد الأب هو جذر القرص كله (مثل C:\ أو /) حتى لا تتحول كل ملفات الجهاز لنسبية
-    allow_parent = parent != parent.parent and str(parent) not in ("/", "\\")
-    is_win = os.name == "nt" or (len(s) >= 2 and s[1] == ":") or s.startswith("\\\\")
+    raw_base = str(base_dir) if base_dir is not None else str(database.BASE_DIR.resolve())
+    is_win = os.name == "nt" or (len(s) >= 2 and s[1] == ":") or _is_unc(s) or _is_unc(raw_base)
     if is_win:
         import ntpath
         s_norm = ntpath.normpath(s.replace("/", "\\"))
-        b_norm = ntpath.normpath(str(base))
-        p_norm = ntpath.normpath(str(parent))
-        s_low, b_low, p_low = s_norm.lower(), b_norm.lower(), p_norm.lower()
-        if s_low.startswith(b_low + "\\"):
-            rel = s_norm[len(b_norm) + 1:].replace("\\", "/")
-            return rel
-        if allow_parent and s_low.startswith(p_low + "\\"):
-            rel = "../" + s_norm[len(p_norm) + 1:].replace("\\", "/")
-            return rel
+        b_norm = ntpath.normpath(raw_base.replace("/", "\\"))
+        p_norm = ntpath.dirname(b_norm)
+        # في UNC (\\SERVER\Share) جذر المشاركة نفسه مجلد عمل مشترك مسموح؛ أما القرص المحلي فنمنع C:\ فقط
+        p_drive, p_rest = ntpath.splitdrive(p_norm)
+        allow_parent = bool(p_norm and p_norm.lower() != b_norm.lower() and (_is_unc(p_norm) or bool(p_rest.strip("\\"))))
+        s_low = s_norm.lower()
+        b_pref = b_norm.rstrip("\\").lower() + "\\"
+        p_pref = p_norm.rstrip("\\").lower() + "\\"
+        if s_low.startswith(b_pref):
+            return s_norm[len(b_pref):].replace("\\", "/")
+        if allow_parent and s_low.startswith(p_pref):
+            return "../" + s_norm[len(p_pref):].replace("\\", "/")
         return None
     try:
         from pathlib import Path
+        base = Path(raw_base).resolve()
+        parent = base.parent
+        allow_parent = parent != parent.parent and str(parent) not in ("/", "\\")
         target = Path(s).resolve()
         if target.is_relative_to(base):
             return target.relative_to(base).as_posix()
@@ -95,15 +102,45 @@ def to_relative_to_app(link: str, base_dir=None) -> str | None:
 
 
 def resolve_relative(rel_path: str, base_dir=None) -> str:
-    """يحوّل المسار النسبي (مثل ../المرفقات/2026/a.pdf) إلى مسار كامل بالنسبة لمجلد البرنامج الحالي (BASE_DIR)."""
+    """يحوّل المسار النسبي (مثل ../المرفقات/2026/a.pdf) إلى مسار كامل بالنسبة لمجلد البرنامج الحالي (BASE_DIR أو UNC)."""
     rel = (rel_path or "").strip().replace("\\", "/")
     if not rel:
         raise AppError("المسار النسبي للمرفق فارغ.")
-    base = (base_dir or database.BASE_DIR).resolve()
-    if os.name == "nt":
+    raw_base = str(base_dir) if base_dir is not None else str(database.BASE_DIR.resolve())
+    if os.name == "nt" or _is_unc(raw_base) or (len(raw_base) >= 2 and raw_base[1] == ":"):
         import ntpath
-        return ntpath.normpath(ntpath.join(str(base), rel.replace("/", "\\")))
-    return os.path.normpath(os.path.join(str(base), rel))
+        return ntpath.normpath(ntpath.join(raw_base.replace("/", "\\"), rel.replace("/", "\\")))
+    return os.path.normpath(os.path.join(raw_base, rel))
+
+
+def _runtime_fallback(raw_path: str) -> str | None:
+    """خط دفاع أخير عند فتح مرفق بمسار قديم لم يُعد موجودًا: يجرّب آخر 4/3/2 أجزاء من المسار بجانب مجلد البرنامج (BASE_DIR.parent)."""
+    s = (raw_path or "").strip()
+    if not s or not paths.is_absolute_path(s):
+        return None
+    from pathlib import Path
+    try:
+        if Path(s).exists():
+            return None
+    except OSError:
+        pass
+    parts = [p for p in s.replace("\\", "/").split("/") if p and not p.endswith(":")]
+    if len(parts) < 2:
+        return None
+    base = database.BASE_DIR.resolve()
+    parent = base.parent
+    for depth in (4, 3, 2):
+        if len(parts) < depth:
+            continue
+        tail = parts[-depth:]
+        for root in (parent, base):
+            try:
+                cand = root.joinpath(*tail)
+                if cand.is_file():
+                    return str(cand)
+            except OSError:
+                continue
+    return None
 
 
 def classify_link(link) -> tuple[str, str] | None:
@@ -121,7 +158,7 @@ def classify_link(link) -> tuple[str, str] | None:
     return None
 
 
-def target_for(kind: str, store: str, file_path: str) -> str:
+def target_for(kind: str, store: str, file_path: str, *, allow_fallback: bool = True) -> str:
     """المسار/الرابط الفعلي للفتح. يرفع AppError لو المسار المخزّن أو الإعداد غير صالح."""
     if kind != "link":                                   # مرفق قديم منسوخ داخل data
         parts = paths.validate_relative(file_path)
@@ -135,6 +172,10 @@ def target_for(kind: str, store: str, file_path: str) -> str:
     if not store:                                        # رابط/مسار خارجي كما أُدخل (أو نسبي مباشر)
         if (file_path or "").strip().startswith(("./", "../", ".\\", "..\\")):
             return resolve_relative(file_path)
+        if allow_fallback:
+            fb = _runtime_fallback(file_path)
+            if fb is not None:
+                return fb
         return file_path
     return str(paths.resolve(storage_config(), store, file_path))
 

@@ -3900,10 +3900,16 @@ class BackupPage(QWidget):
         arow1.addWidget(make_button("📊  تصدير تقرير Excel", self.export_attachments_health, "success"))
         arow1.addWidget(make_button("🔎  بحث ذكي عن المفقودة داخل مجلد...", self.smart_relink_folder, "primary"))
         arow1.addWidget(make_button("🔄  تحويل المرفقات بجانب البرنامج إلى مسار نسبي", self.convert_to_relative, "gray"))
+        arow1.addWidget(make_button("📦  تجميع المرفقات الخارجية داخل مجلد المرفقات...", self.collect_external_dialog, "gray"))
+        self._last_relink_backup: Path | None = None
+        self.btn_undo_relink = make_button("↩  التراجع عن آخر تعديل مسارات", self.undo_last_relink, "danger")
+        self.btn_undo_relink.setVisible(False)
+        arow1.addWidget(self.btn_undo_relink)
 
         # شريط فلتر وبحث سريع فوق جدول الصيانة
         afilt = QHBoxLayout(); afilt.setSpacing(8)
-        self.att_filter = _combo([("المفقودة فقط", "broken"), ("المسارات المطلقة فقط", "absolute"), ("السليمة فقط", "ok"), ("كل المرفقات", "all")])
+        self.att_filter = _combo([("المفقودة فقط", "broken"), ("الخارجية (خارج مجلد المرفقات)", "external"),
+                                  ("المسارات المطلقة فقط", "absolute"), ("السليمة فقط", "ok"), ("كل المرفقات", "all")])
         self.att_filter.setMinimumWidth(165)
         self.att_filter.currentIndexChanged.connect(self._render_att_health)
         self.att_search = QLineEdit(); self.att_search.setMinimumHeight(32); self.att_search.setClearButtonEnabled(True)
@@ -4117,14 +4123,15 @@ class BackupPage(QWidget):
             roots = sv.detect_broken_prefixes(res)
         self._att_health_data = res
         self._att_health_items = res["items"]
-        rel_cnt = sum(1 for x in self._att_health_items if x["mode"] == "نسبي للبرنامج")
-        abs_cnt = sum(1 for x in self._att_health_items if x["mode"] == "مسار مطلق")
+        rd = res.get("readiness", {})
         self.att_health_lbl.setText(
-            f"الإجمالي: {res['total']}   |   ✅ سليم: {res['ok']}   |   ❌ مفقود: {res['broken']}"
-            + (f"   |   🌐 روابط: {res['urls']}" if res["urls"] else "")
-            + f"   |   نسبي: {rel_cnt}   |   مطلق: {abs_cnt}"
+            f"الإجمالي: {res['total']}   |   🚀 جاهز للنقل (نسبي): {rd.get('ready', 0)}   |   "
+            f"🔄 قابل للتحويل النسبي: {rd.get('convertible', 0)}   |   📦 خارجي على الجهاز: {rd.get('external', 0)}   |   ❌ مفقود: {res['broken']}"
         )
-        self.att_health_lbl.setStyleSheet("color: #b91c1c; font-weight: bold;" if res["broken"] else "color: #15803d; font-weight: bold;")
+        all_ready = (res["broken"] == 0 and rd.get("convertible", 0) == 0 and rd.get("external", 0) == 0)
+        self.att_health_lbl.setStyleSheet(
+            "color: #15803d; font-weight: bold;" if all_ready else "color: #b91c1c; font-weight: bold;" if res["broken"] else "color: #b45309; font-weight: bold;"
+        )
         self.detected_roots.blockSignals(True)
         self.detected_roots.clear()
         self.detected_roots.addItem("— اختر مسارًا مفقودًا مكتشفًا تلقائيًا —" if roots else "— لا توجد مسارات مفقودة مكتشفة —", "")
@@ -4132,6 +4139,51 @@ class BackupPage(QWidget):
             self.detected_roots.addItem(f"{prefix}   ({cnt} مرفق)", prefix)
         self.detected_roots.blockSignals(False)
         self._render_att_health()
+
+    def _record_relink_backup(self, backup: Path | None) -> None:
+        if backup is not None:
+            self._last_relink_backup = Path(backup)
+            self.btn_undo_relink.setVisible(True)
+
+    @safe
+    def undo_last_relink(self) -> None:
+        if self._last_relink_backup is None or not self._last_relink_backup.exists():
+            info(self, "لا توجد نسخة احتياطية متاحة للتراجع في هذه الجلسة.")
+            return
+        if not ask(self, f"سيتم التراجع عن آخر عملية تعديل مسارات واستعادة قاعدة البيانات من:\n{self._last_relink_backup}\n\nهل تريد المتابعة؟"):
+            return
+        with busy_cursor():
+            sv.restore_from_archive(self._last_relink_backup)
+        self._last_relink_backup = None
+        self.btn_undo_relink.setVisible(False)
+        info(self, "تم التراجع واستعادة المسارات السابقة بنجاح.")
+        self.check_attachments_health()
+
+    @safe
+    def collect_external_dialog(self) -> None:
+        from .database import BASE_DIR
+        default_dest = BASE_DIR.parent / "المرفقات" / "مجمعة_تلقائيا"
+        with busy_cursor():
+            pre = sv.collect_external_attachments(default_dest, apply=False)
+        if pre["matched"] == 0:
+            info(self, "لا توجد مرفقات خارجية (على Desktop أو أقراص أخرى) — كل مرفقاتك السليمة موجودة بالفعل داخل/بجانب مجلد البرنامج 👍")
+            return
+        sample = "\n".join(f"• [{num}] {fn} — {p}" for num, fn, p in pre["sample"][:5])
+        if not ask(self, f"تم العثور على {pre['matched']} مرفق موجود خارج مجلد البرنامج ومجلد المرفقات (الحجم الإجمالي: {pre['total_mb']} م.ب).\n"
+                         "لو نقلت البرنامج ومجلد المرفقات فقط للسيرفر، هذه الملفات ستظل على الجهاز القديم ولن تفتح.\n\n"
+                         f"أمثلة:\n{sample}\n\n"
+                         "اضغط «نعم» لاختيار مجلد تجميع (داخل مجلد المرفقات بجانب البرنامج) لنسخ هذه الملفات إليه بأمان دون حذف الأصل، "
+                         "ثم ربطها تلقائيًا كمسار نسبي."):
+            return
+        folder = QFileDialog.getExistingDirectory(self, "اختر مجلد التجميع (داخل مجلد المرفقات بجانب البرنامج)", str(BASE_DIR.parent))
+        if not folder:
+            return
+        with busy_cursor():
+            res = sv.collect_external_attachments(folder, apply=True)
+        self._record_relink_backup(res.get("backup"))
+        info(self, f"تم نسخ {res['copied']} مرفق خارجي وربطها بنجاح (مع بقاء النسخ الأصلية كما هي).\n"
+                   f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
+        self.check_attachments_health()
 
     def _pick_detected_root(self) -> None:
         val = self.detected_roots.currentData()
@@ -4147,6 +4199,8 @@ class BackupPage(QWidget):
         rows = []
         for x in self._att_health_items:
             if mode == "broken" and x["status"] != "broken":
+                continue
+            if mode == "external" and not x.get("external"):
                 continue
             if mode == "ok" and x["status"] != "ok":
                 continue
@@ -4164,7 +4218,7 @@ class BackupPage(QWidget):
             for i, x in enumerate(rows):
                 st_txt = "✅ سليم" if x["status"] == "ok" else "🌐 رابط" if x["status"] == "url" else "❌ مفقود"
                 vals = [x["unit"], x["number"], x["title"], x["file_name"], x["mode"], st_txt, x["resolved"]]
-                bg = QColor("#fef2f2") if x["status"] == "broken" else QColor("#f0fdf4") if x["status"] == "ok" else None
+                bg = QColor("#fef2f2") if x["status"] == "broken" else QColor("#fffbeb") if x.get("external") else QColor("#f0fdf4") if x["status"] == "ok" else None
                 tip = f"العنوان: {x['title']}\nالمسار المخزّن: {x['stored']}\nالمسار المحسوب: {x['resolved']}"
                 for j, v in enumerate(vals):
                     it = ui_table.make_item(v, ui_table.sort_key_text(v), user_data=i if j == 0 else None)
@@ -4249,13 +4303,13 @@ class BackupPage(QWidget):
             info(self, "لا توجد مرفقات مفقودة حاليًا! كل المرفقات سليمة 👍")
             return
         if pre["matched"] == 0:
-            info(self, f"تم فحص {pre['scanned_files']} ملف داخل المجلد ولم تُعثر على مطابقات وحيدة للمرفقات المفقودة ({pre['broken_total']}).\n"
+            info(self, f"تم فحص {pre['scanned_files']} ملف داخل المجلد ولم تُعثر على مطابقات مؤكدة للمرفقات المفقودة ({pre['broken_total']}).\n"
                        + (f"ملفات متكررة الاسم (تُركت للأمان): {pre['ambiguous']}" if pre["ambiguous"] else ""))
             return
         sample = "\n".join(f"• {dst}" for _src, dst in pre["sample"][:5])
         msg = (f"تم فحص {pre['scanned_files']} ملف داخل المجلد:\n"
-               f"✅ تم العثور على مطابقة وحيدة ومؤكدة لـ {pre['matched']} مرفق مفقود.\n"
-               f"⚠ ملفات متكررة الاسم (تُركت بدون تعديل للأمان): {pre['ambiguous']}\n"
+               f"✅ تم العثور على مطابقة مؤكدة لـ {pre['matched']} مرفق مفقود (مع حسم الأسماء المتكررة بالمجلد الأب).\n"
+               f"⚠ ملفات ما زالت متكررة الاسم (تُركت بدون تعديل للأمان): {pre['ambiguous']}\n"
                f"❌ لم يُعثر عليها بعد: {pre['not_found']}\n\n"
                f"أمثلة للملفات التي سيتم ربطها:\n{sample}\n\n"
                "سيتم حفظ نسخة احتياطية سريعة تلقائيًا ثم ربط الملفات المكتشفة. هل تريد المتابعة؟")
@@ -4263,6 +4317,7 @@ class BackupPage(QWidget):
             return
         with busy_cursor():
             res = sv.smart_relink_in_folder(folder, to_relative=to_rel, apply=True)
+        self._record_relink_backup(res.get("backup"))
         info(self, f"تم إصلاح وربط {res['matched']} مرفق مفقود بنجاح.\n"
                    f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
         self.check_attachments_health()
@@ -4281,6 +4336,7 @@ class BackupPage(QWidget):
             return
         with busy_cursor():
             res = sv.convert_attachments_to_relative(apply=True)
+        self._record_relink_backup(res.get("backup"))
         info(self, f"تم تحويل {res['matched']} مرفق إلى مسارات نسبية بنجاح.\n"
                    f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
         self.check_attachments_health()
@@ -4312,6 +4368,7 @@ class BackupPage(QWidget):
             return
         with busy_cursor():
             res = sv.relink_attachments_prefix(old_p, new_p, to_relative=to_rel, apply=True)
+        self._record_relink_backup(res.get("backup"))
         info(self, f"تم تحديث {res['matched']} مرفق بنجاح (موجود فعليًا: {res['exists_after']}).\n"
                    f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
         self.check_attachments_health()

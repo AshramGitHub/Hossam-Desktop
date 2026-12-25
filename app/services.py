@@ -2654,7 +2654,7 @@ def check_attachments_health() -> dict:
                 att_kind = getattr(att, "kind", "link") or "link"
                 store = getattr(att, "store", "") or ""
                 try:
-                    resolved = astore.target_for(att_kind, store, att.file_path)
+                    resolved = astore.target_for(att_kind, store, att.file_path, allow_fallback=False)
                     err = ""
                 except AppError as e:
                     resolved, err = att.file_path, str(e)
@@ -2673,11 +2673,12 @@ def check_attachments_health() -> dict:
                         broken_cnt += 1
                 mode = ("منسوخ" if att_kind != "link" else "نسبي للبرنامج" if store == astore.STORE_RELATIVE
                         else f"مخزن ({store})" if store else "رابط ويب" if status == "url" else "مسار مطلق")
+                is_external = (status == "ok" and mode == "مسار مطلق" and astore.to_relative_to_app(resolved) is None)
                 items.append({
                     "kind": kind, "unit": spec["one"], "att_id": att.id, "record_id": getattr(att, fk_name),
                     "number": rec_num or "", "title": rec_title or "", "file_name": att.file_name or "",
                     "mode": mode, "stored": att.file_path or "", "resolved": resolved,
-                    "status": status, "exists": exists, "error": err,
+                    "status": status, "exists": exists, "external": is_external, "error": err,
                 })
         # كشوف طاقم الطلعات
         from .database import Voyage
@@ -2690,13 +2691,21 @@ def check_attachments_health() -> dict:
                 exists = _path_exists(resolved)
                 status = "ok" if exists else "broken"
                 ok_cnt += int(exists); broken_cnt += int(not exists)
+            mode = "نسبي للبرنامج" if raw.startswith(("./", "../", ".\\", "..\\")) else "مسار مطلق"
+            is_external = (status == "ok" and mode == "مسار مطلق" and astore.to_relative_to_app(resolved) is None)
             items.append({
                 "kind": "voyage", "unit": "طلعة إبحار", "att_id": v.id, "record_id": v.id,
                 "number": v.item_number or str(v.id), "title": v.name or "", "file_name": "كشف الطاقم",
-                "mode": "نسبي للبرنامج" if raw.startswith(("./", "../", ".\\", "..\\")) else "مسار مطلق",
-                "stored": raw, "resolved": resolved, "status": status, "exists": exists, "error": "",
+                "mode": mode, "stored": raw, "resolved": resolved,
+                "status": status, "exists": exists, "external": is_external, "error": "",
             })
-    return {"total": len(items), "ok": ok_cnt, "broken": broken_cnt, "urls": url_cnt, "items": items}
+    rel_cnt = sum(1 for x in items if x["mode"] in ("نسبي للبرنامج", "منسوخ") or x["mode"].startswith("مخزن"))
+    ext_cnt = sum(1 for x in items if x.get("external"))
+    conv_cnt = sum(1 for x in items if x["status"] == "ok" and x["mode"] == "مسار مطلق" and not x.get("external"))
+    return {
+        "total": len(items), "ok": ok_cnt, "broken": broken_cnt, "urls": url_cnt, "items": items,
+        "readiness": {"ready": rel_cnt + url_cnt, "convertible": conv_cnt, "external": ext_cnt, "broken": broken_cnt},
+    }
 
 
 def convert_attachments_to_relative(apply: bool = False) -> dict:
@@ -2894,9 +2903,28 @@ def detect_broken_prefixes(health: dict | None = None) -> list[tuple[str, int]]:
     return sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0])))[:15]
 
 
+def _disambiguate_by_tail(raw_old: str, hits: list[Path]) -> Path | None:
+    """عند وجود أكثر من ملف بنفس الاسم، يقارن آخر 3 ثم آخر مجلدين من المسار القديم لحسم الملف الصحيح بيقين 100%."""
+    if len(hits) == 1:
+        return hits[0]
+    old_parts = [p.lower() for p in (raw_old or "").replace("\\", "/").split("/") if p and not p.endswith(":")]
+    for depth in (4, 3, 2):
+        if len(old_parts) < depth:
+            continue
+        tail = old_parts[-depth:]
+        matched = []
+        for h in hits:
+            hp = [p.lower() for p in h.as_posix().split("/") if p]
+            if len(hp) >= depth and hp[-depth:] == tail:
+                matched.append(h)
+        if len(matched) == 1:
+            return matched[0]
+    return None
+
+
 def smart_relink_in_folder(search_folder: str | Path, *, to_relative: bool = True, apply: bool = False) -> dict:
-    """يبحث تلقائيًا عن المرفقات المفقودة داخل مجلد تختاره (وكل مجلداته الفرعية) بالمطابقة الدقيقة لاسم الملف والامتداد.
-    لا يربط الملف إلا إذا وُجدت مطابقة وحيدة غير ملتبسة. يحفظ نسخة احتياطية قبل التنفيذ."""
+    """يبحث تلقائيًا عن المرفقات المفقودة داخل مجلد تختاره (وكل مجلداته الفرعية) بالمطابقة الدقيقة لاسم الملف والامتداد،
+    وعند تكرار الاسم يحسم المطابقة بمقارنة المجلدات الأب في المسار القديم. لا يربط إلا المطابقة المؤكدة 100%."""
     require("backup")
     root = Path(str(search_folder or "").strip())
     if not root.is_dir():
@@ -2923,8 +2951,9 @@ def smart_relink_in_folder(search_folder: str | Path, *, to_relative: bool = Tru
             not_found += 1
             continue
         hits = index.get(base_name.lower(), [])
-        if len(hits) == 1:
-            found_str = str(hits[0].resolve())
+        chosen = _disambiguate_by_tail(raw, hits) if hits else None
+        if chosen is not None:
+            found_str = str(chosen.resolve())
             new_store, new_val = "", found_str
             if x["kind"] == "voyage":
                 if to_relative:
@@ -2968,6 +2997,58 @@ def smart_relink_in_folder(search_folder: str | Path, *, to_relative: bool = Tru
         "matched": len(matched), "ambiguous": ambiguous, "not_found": not_found,
         "backup": backup, "sample": [(m[2], m[5]) for m in matched[:8]],
     }
+
+
+def collect_external_attachments(dest_folder: str | Path, *, apply: bool = False) -> dict:
+    """ينسخ المرفقات السليمة الموجودة خارج مجلد البرنامج/المرفقات (مثل Desktop أو Downloads) بأمان دون حذف الأصل
+    إلى مجلد تجميع تختاره داخل مجلد المرفقات، ثم يحوّل روابطها في القاعدة إلى مسار نسبي بجانب البرنامج."""
+    require("backup")
+    dest = Path(str(dest_folder or "").strip())
+    health = check_attachments_health()
+    externals = [x for x in health["items"] if x.get("external") and Path(x["resolved"]).is_file()]
+    if not apply:
+        total_bytes = 0
+        for x in externals:
+            try:
+                total_bytes += Path(x["resolved"]).stat().st_size
+            except OSError:
+                pass
+        return {"applied": False, "matched": len(externals), "total_mb": round(total_bytes / (1024 * 1024), 2),
+                "sample": [(x["number"], x["file_name"], x["resolved"]) for x in externals[:8]]}
+
+    if not externals:
+        return {"applied": True, "matched": 0, "copied": 0, "backup": None}
+    dest.mkdir(parents=True, exist_ok=True)
+    backup = quick_backup()
+    copied = 0
+    with Session() as s, s.begin():
+        for x in externals:
+            src = Path(x["resolved"])
+            if not src.is_file():
+                continue
+            target = dest / src.name
+            idx = 1
+            while target.exists():
+                target = dest / f"{src.stem}_{idx}{src.suffix}"
+                idx += 1
+            shutil.copy2(src, target)
+            copied += 1
+            target_str = str(target.resolve())
+            rel = astore.to_relative_to_app(target_str)
+            if x["kind"] == "voyage":
+                from .database import Voyage
+                v = s.get(Voyage, x["att_id"])
+                if v is not None:
+                    v.crew_list_link = (rel if rel.startswith("../") else "./" + rel) if rel else target_str
+            else:
+                att = s.get(_spec(x["kind"])["attachment"], x["att_id"])
+                if att is not None:
+                    if rel is not None:
+                        att.store, att.file_path = astore.STORE_RELATIVE, rel
+                    else:
+                        att.store, att.file_path = "", target_str
+        _audit(s, "attachments_collect_external", "maintenance", None, {"الوجهة": str(dest), "المنسوخ": copied})
+    return {"applied": True, "matched": len(externals), "copied": copied, "backup": backup}
 
 
 def available_years(kind: str | None = None) -> list[int]:
