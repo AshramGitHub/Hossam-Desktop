@@ -626,7 +626,7 @@ class PendingPage(QWidget):
         self.panel_card = make_card(); pl = QVBoxLayout(self.panel_card); pl.setContentsMargins(14, 12, 14, 12)
         pl.addWidget(self.panel)
         self.panel_card.setVisible(False)
-        self.segments = SegmentBar([("all", "📋  الكل"), ("response", "↩  الردود"), ("late_reply", "⏰  ردود متأخرة"),
+        self.segments = SegmentBar([("all", "📋  الكل"), ("response", "↩  الردود"),
                                     ("present", "👁  العرض"),
                                     ("unassigned", "❓  لم يُسند"), ("dist", "📬  التوزيعات الإلكترونية"),
                                     ("visits", "🏢  زيارات تحتاج تقريرًا / متابعة"),
@@ -729,8 +729,6 @@ class PendingPage(QWidget):
         self.btn_report.setEnabled(not viewing); self.btn_export.setEnabled(security.can("export") and not viewing)
         tip = "غير متاح أثناء «عرض حساب شخص»: يخص حسابك الفعلي. ارجع إلى «ما يخص حسابي» أو «عرض جميع البيانات»." if viewing else ""
         self.btn_report.setToolTip(tip); self.btn_export.setToolTip(tip)
-        late_reply = lambda i: self._bucket(i) == "response" and i["state"] == workflow.OVERDUE      # noqa: E731
-        counts["late_reply"] = len({(i["kind"], i["record_id"]) for i in self.items if late_reply(i)})
         # «الكل» = المكاتبات والإشارات + الزيارات التي تحتاج تقريرًا + طلعات الإبحار التي تحتاج متابعة. فلاتر السجلات
         # (الفرع/القسم/النوع/التاريخ...) تخص المكاتبات والإشارات فقط، فعند استعمالها تُخفى الزيارات والطلعات من «الكل».
         extras = dataclasses.replace(self.panel.filters(), scoped=False) == reports.Filters()          # نطاق العرض ليس فلترًا يختاره المستخدم
@@ -753,7 +751,7 @@ class PendingPage(QWidget):
         if seg == "done":
             self._show_done()
             return
-        shown = [i for i in self.items if seg == "all" or (late_reply(i) if seg == "late_reply" else self._bucket(i) == seg)]
+        shown = [i for i in self.items if seg == "all" or self._bucket(i) == seg]
         groups: dict[tuple, dict] = {}
         for it in shown:
             g = groups.setdefault((it["kind"], it["record_id"]), {"first": it, "items": []})

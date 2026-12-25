@@ -162,17 +162,16 @@ class TestFollowCenterUI(Base6):
 
     def test_segments_include_all_followup_types_and_keep_old_ones(self):
         page = self.page()
-        for key in ("all", "response", "late_reply", "present", "unassigned", "dist", "visits", "voyages", "done"):
+        for key in ("all", "response", "present", "unassigned", "dist", "visits", "voyages", "done"):
             self.assertIn(key, page.segments.buttons)
+        self.assertNotIn("late_reply", page.segments.buttons)
         self.assertNotIn("seen_late", page.segments.buttons)
 
-    def test_late_reply_tab(self):
+    def test_overdue_reply_appears_under_response_tab(self):
         page = self.page()
-        page.segments.set_value("late_reply")
-        self.assertEqual(page.segments.buttons["late_reply"].text().count("1"), 1)
-        numbers = {i["number"] for i in page.items if page._bucket(i) == "response" and i["state"] == workflow.OVERDUE}
-        self.assertEqual(numbers, {"R9"})
-        self.assertIn("1 سجل", page.summary.text())
+        page.segments.set_value("response")
+        numbers = {i["number"] for i in page.items if page._bucket(i) == "response"}
+        self.assertIn("R9", numbers)
 
     def test_dist_section_is_the_very_same_component_as_the_standalone_page(self):
         from app.ui_distribution import ElectronicDistributionsPage
