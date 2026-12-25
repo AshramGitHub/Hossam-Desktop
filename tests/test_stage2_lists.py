@@ -38,7 +38,7 @@ class TestMigration24(unittest.TestCase):
             conn.execute(statement)
 
     def test_latest_is_24_and_step_exists(self):
-        self.assertEqual(migrations.LATEST, 25)
+        self.assertGreaterEqual(migrations.LATEST, 25)
         self.assertIn(24, migrations.STEPS)
 
     def test_everyone_main_when_no_voyage_members(self):

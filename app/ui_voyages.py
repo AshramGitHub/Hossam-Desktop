@@ -763,7 +763,7 @@ def voyages_table(rows: list[dict], with_members: bool = False) -> QTableWidget:
                   else {0: 200, 1: 160, 2: 140, 3: 140, 4: 115, 5: 120, 6: 120})
     ctrl = ui_table.configure_table(
         table, "voyages_stats_members" if with_members else "voyages_stats",
-        def_widths, sortable=True, default_sort=None, stretch_last=False,
+        def_widths, sortable=True, default_sort=None, stretch_last=False, fit_width=True,
     )
     table._table_ctrl = ctrl
     with ctrl.populating():
@@ -1133,7 +1133,7 @@ class PersonStatsPanel(QWidget):
         self._table_ctrl = ui_table.configure_table(
             self.table, "voyages_person_stats",
             {0: 50, 1: 210, 2: 100, 3: 145, 4: 105, 5: 115, 6: 120, 7: 190},
-            sortable=True, default_sort=None, stretch_last=False, min_width=44,
+            sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
         )
         self.table.itemSelectionChanged.connect(self._show_details)
         self.note = QLabel("ⓘ")           # الشرح الطويل في التلميح لتوفير ارتفاع الصفحة

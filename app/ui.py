@@ -3527,7 +3527,7 @@ class LookupPanel(QWidget):
         else:
             def_widths = {0: 360, 1: 110}
         self._table_ctrl = ui_table.configure_table(
-            self.table, f"lookup_{kind}", def_widths, sortable=False, stretch_last=False, min_width=44,
+            self.table, f"lookup_{kind}", def_widths, sortable=False, stretch_last=False, min_width=44, fit_width=True,
         )
         if self.manual_order:
             self.table.row_moved.connect(self._on_row_dropped)

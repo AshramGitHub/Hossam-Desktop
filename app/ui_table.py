@@ -81,7 +81,7 @@ def save_table_prefs(state_path: Path, user_key: str, table_key: str, prefs: dic
 
 # ---------------------------------------------------------------- طبقة Qt (تُحمَّل عند توفر PySide6)
 try:
-    from PySide6.QtCore import QObject, Qt, QTimer
+    from PySide6.QtCore import QEvent, QObject, Qt, QTimer
     from PySide6.QtWidgets import QApplication, QHeaderView, QTableWidget, QTableWidgetItem
     _HAS_QT = True
 except ImportError:
@@ -128,8 +128,11 @@ if _HAS_QT:
 
         def __init__(self, table: QTableWidget, key: str, default_widths: dict[int, int] | None = None, *,
                      sortable: bool = True, default_sort: tuple[int, bool] | None = None,
-                     stretch_last: bool = False, min_width: int = 44):
+                     stretch_last: bool = False, min_width: int = 44, fit_width: bool = False):
             super().__init__(table)
+            self.fit_width = fit_width
+            self._fitting = False
+            self._min_width = min_width
             self.table = table
             self.key = key
             self.sortable = sortable
@@ -158,6 +161,12 @@ if _HAS_QT:
             self._apply_initial(default_widths or {}, min_width)
 
             header.sectionResized.connect(self._schedule_save)
+            if fit_width:
+                table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                header.setStretchLastSection(False)
+                header.sectionResized.connect(self._on_section_resized)
+                table.viewport().installEventFilter(self)
+                QTimer.singleShot(0, self._fit)
             header.sectionMoved.connect(self._schedule_save)
             if sortable:
                 table.setSortingEnabled(True)
@@ -169,6 +178,69 @@ if _HAS_QT:
             if app is not None:
                 app.aboutToQuit.connect(self.save)
                 table.destroyed.connect(lambda _=None: self._detach_quit(app))
+
+        # ---- ملاءمة الأعمدة لعرض الشاشة (بلا تمرير أفقي): توسيع عمود يضيّق الأعمدة التي بعده
+        def eventFilter(self, obj, event):
+            try:
+                if self.fit_width and obj is self.table.viewport() and event.type() == QEvent.Type.Resize:
+                    QTimer.singleShot(0, self._fit)
+            except RuntimeError:
+                pass
+            return False
+
+        def _on_section_resized(self, logical: int, _old: int, _new: int) -> None:
+            if not self._fitting and not self._restoring:
+                self._fit(logical)
+
+        def _fit(self, anchor: int | None = None) -> None:
+            if self._fitting:
+                return
+            try:
+                table = self.table
+                header = table.horizontalHeader()
+                vw = table.viewport().width()
+                cols = [c for c in range(table.columnCount()) if not table.isColumnHidden(c)]
+                if vw <= 0 or not cols:
+                    return
+                mn = self._min_width
+                w = {c: max(table.columnWidth(c), mn) for c in cols}
+                total = sum(w.values())
+                if total == vw:
+                    return
+                if anchor is None or anchor not in w:
+                    k = vw / total
+                    for c in cols:
+                        w[c] = max(int(w[c] * k), mn)
+                    over = sum(w.values()) - vw
+                    for c in sorted(cols, key=lambda c: -w[c]):
+                        if over == 0:
+                            break
+                        d = min(over, w[c] - mn) if over > 0 else over
+                        w[c] -= d; over -= d
+                else:
+                    order = sorted(cols, key=header.visualIndex)
+                    i = order.index(anchor)
+                    cand = order[i + 1:] + order[:i][::-1]
+                    diff = vw - total
+                    if diff < 0:
+                        need = -diff
+                        for c in cand:
+                            take = min(need, w[c] - mn)
+                            w[c] -= take; need -= take
+                        if need > 0:
+                            w[anchor] = max(w[anchor] - need, mn)
+                    elif cand:
+                        w[cand[0]] += diff
+                self._fitting = True
+                try:
+                    for c, v in w.items():
+                        if table.columnWidth(c) != v:
+                            table.setColumnWidth(c, v)
+                finally:
+                    self._fitting = False
+                self._schedule_save()
+            except RuntimeError:
+                pass
 
         def _detach_quit(self, app) -> None:
             try:
@@ -250,9 +322,10 @@ if _HAS_QT:
 
     def configure_table(table: QTableWidget, key: str, default_widths: dict[int, int] | None = None, *,
                         sortable: bool = True, default_sort: tuple[int, bool] | None = None,
-                        stretch_last: bool = False, min_width: int = 44) -> TableController:
+                        stretch_last: bool = False, min_width: int = 44, fit_width: bool = False) -> TableController:
         """يركّب نظام التخصيص الموحّد على أي QTableWidget ويحفظ المرجع على الجدول نفسه."""
         ctrl = TableController(table, key, default_widths, sortable=sortable,
-                               default_sort=default_sort, stretch_last=stretch_last, min_width=min_width)
+                               default_sort=default_sort, stretch_last=stretch_last, min_width=min_width,
+                               fit_width=fit_width)
         table._table_ctrl = ctrl
         return ctrl

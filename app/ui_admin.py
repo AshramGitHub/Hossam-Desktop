@@ -492,7 +492,7 @@ class UsersPage(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(36)
         self._table_ctrl = ui_table.configure_table(
             self.table, "users", {0: 120, 1: 175, 2: 95, 3: 220, 4: 85, 5: 140, 6: 90},
-            default_sort=None, stretch_last=False,
+            default_sort=None, stretch_last=False, fit_width=True,
         )
         self._table_ctrl._sort_col = None
         self.table.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
