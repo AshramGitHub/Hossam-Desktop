@@ -477,7 +477,7 @@ class UserDialog(QDialog):
 
 
 class UsersPage(QWidget):
-    COLS = ["اسم المستخدم", "الاسم الكامل", "الدور", "الربط (فرد/فرع)", "الحالة", "آخر دخول", "القائد"]
+    COLS = ["اسم المستخدم", "الاسم الكامل", "الدور", "الفرد / الضابط", "الفرع", "الحالة", "آخر دخول", "القائد"]
 
     def __init__(self):
         super().__init__()
@@ -491,7 +491,7 @@ class UsersPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self._table_ctrl = ui_table.configure_table(
-            self.table, "users", {0: 120, 1: 175, 2: 95, 3: 220, 4: 85, 5: 140, 6: 90},
+            self.table, "users_v2", {0: 110, 1: 155, 2: 88, 3: 175, 4: 135, 5: 76, 6: 130, 7: 82},
             default_sort=None, stretch_last=False, fit_width=True,
         )
         self._table_ctrl._sort_col = None
@@ -559,25 +559,40 @@ class UsersPage(QWidget):
     def refresh(self) -> None:
         self._sync_font_ui()
         self.users = sv.list_users()
-        persons = {p.id: p.label for p in sv.lookup_list("person", active_only=False, pool="all")}
+        person_objs = {p.id: p for p in sv.lookup_list("person", active_only=False, pool="all")}
         branches = {b.id: b.name for b in sv.lookup_list("branch", active_only=False)}
         with self._table_ctrl.populating():
             self.table.setRowCount(len(self.users))
             for i, u in enumerate(self.users):
                 last = u.last_login.strftime("%d/%m/%Y %H:%M") if u.last_login else "—"
-                link = ("فرد: " + persons.get(u.person_id, "؟")) if u.person_id else (("فرع: " + branches.get(u.branch_id, "؟")) if u.branch_id else "—")
+                p_obj = person_objs.get(u.person_id) if u.person_id else None
+                person_txt = p_obj.label if p_obj is not None else ("؟" if u.person_id else "—")
+                if u.branch_id:
+                    branch_txt = branches.get(u.branch_id, "؟")
+                    branch_direct = True
+                elif p_obj is not None and getattr(p_obj, "branch_id", None):
+                    branch_txt = f"{branches.get(p_obj.branch_id, '؟')} (عبر الفرد)"
+                    branch_direct = False
+                else:
+                    branch_txt = "—"
+                    branch_direct = False
                 values = [
                     (u.username, ui_table.sort_key_text(u.username)),
                     (u.full_name, ui_table.sort_key_text(u.full_name)),
                     (security.ROLES.get(u.role, u.role), ui_table.sort_key_text(security.ROLES.get(u.role, u.role))),
-                    (link, ui_table.sort_key_text(link)),
+                    (person_txt, ui_table.sort_key_text(person_txt)),
+                    (branch_txt, ui_table.sort_key_text(branch_txt)),
                     ("مفعّل" if u.is_active else "معطّل", ui_table.sort_key_text("مفعّل" if u.is_active else "معطّل")),
                     (last, ui_table.sort_key_date(u.last_login)),
                     ("✔ القائد" if u.is_commander else "", ui_table.sort_key_num(0 if u.is_commander else 1)),
                 ]
                 for j, (v, sk) in enumerate(values):
                     item = ui_table.make_item(v, sk, user_data=u.id if j == 0 else None)
-                    if j == 4:
+                    if j == 3:
+                        color_item(item, "#0f2547" if u.person_id else "#94a3b8")
+                    elif j == 4:
+                        color_item(item, "#0369a1" if branch_direct else ("#64748b" if branch_txt != "—" else "#94a3b8"))
+                    elif j == 5:
                         color_item(item, "#2e7d32" if u.is_active else "#c62828")
                     self.table.setItem(i, j, item)
 
