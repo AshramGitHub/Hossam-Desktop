@@ -1166,7 +1166,7 @@ class PersonStatsPanel(QWidget):
 
     def _reload_branches(self) -> None:
         current = self.branch.currentData()
-        branches = sv.lookup_list("branch", active_only=False)
+        branches = sv.lookup_list("branch", active_only=True)
         self.branch.blockSignals(True)
         self.branch.clear(); self.branch.addItem("كل الأفرع", None)
         for b in branches:
