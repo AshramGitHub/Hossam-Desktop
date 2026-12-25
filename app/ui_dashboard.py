@@ -1049,7 +1049,7 @@ class NotificationsPage(QWidget):
         super().__init__()
         self.setObjectName("page")
         self.items: list[dict] = []
-        self.segments = SegmentBar([("all", "🔔  الكل"), ("new", "🆕  جديدة"), ("replied", "↩  ردود")], "all")
+        self.segments = SegmentBar([("new", "🆕  الجديد"), ("seen", "✔  " + ("Seen by CO" if sv.is_current_commander() else "Seen")), ("all", "📚  الكل")], "new")
         self.segments.changed.connect(self.refresh)
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
@@ -1072,7 +1072,7 @@ class NotificationsPage(QWidget):
         refresh_btn = make_button("تحديث", self.refresh, "gray"); refresh_btn.setToolTip(REFRESH_TIP)
         top = QHBoxLayout()
         titles = QVBoxLayout(); titles.setSpacing(0)
-        sub = QLabel("ما حدث من الآخرين: مكاتبات وإشارات جديدة، وردود تمت. اضغط مرتين على الإشعار لفتح مرفق السجل."); sub.setObjectName("pageSub")
+        sub = QLabel("كل ما يخص نطاق حسابك (فرعك/اسمك/أعمالك الإضافية). المقروء يُحذف تلقائيًا بعد 30 يومًا. اضغط مرتين على الإشعار لفتح مرفق السجل."); sub.setObjectName("pageSub")
         titles.addWidget(page_title("الإشعارات")); titles.addWidget(sub)
         top.addLayout(titles); top.addStretch()
         top.addWidget(make_button("✔  تعليم الكل كمقروء", self.mark_all, "success")); top.addWidget(refresh_btn)
@@ -1088,16 +1088,16 @@ class NotificationsPage(QWidget):
 
     @safe
     def refresh(self) -> None:
-        all_items = [n for n in sv.notifications(200) if n.get("type") != "seen"]
+        all_items = [n for n in sv.notifications(500) if n.get("type") != "seen"]
         seg = self.segments.value()
-        self.items = [n for n in all_items if seg == "all" or n["type"] == seg]
+        self.items = [n for n in all_items if seg == "all" or (seg == "new") == bool(n["unread"])]
         unread = sum(1 for n in all_items if n["unread"])
         self.summary.setText(f"{unread} إشعار غير مقروء" if unread else "لا توجد إشعارات جديدة 👍")
         # العدادات تعكس غير المقروء فقط لكل تبويب فتتصفر تلقائيًا عند «تعليم الكل كمقروء» دون حذف السجلات
         self.segments.set_counts({
-            "all": unread,
-            "new": sum(1 for n in all_items if n["type"] == "new" and n["unread"]),
-            "replied": sum(1 for n in all_items if n["type"] == "replied" and n["unread"]),
+            "new": unread,
+            "seen": sum(1 for n in all_items if not n["unread"]),
+            "all": len(all_items),
         })
         bold = QFont(); bold.setBold(True)
         with self._table_ctrl.populating():

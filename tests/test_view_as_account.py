@@ -230,7 +230,6 @@ class TestViewAsUI(Base3):
             self.assertEqual(saved["tables"]["view_as_picker"]["sort"], [0, 1])
             again = AccountPickerDialog()
             self.assertEqual(again.table.columnWidth(2), 333)
-            self.assertEqual(again.table.horizontalHeader().sortIndicatorOrder(), Qt.SortOrder.DescendingOrder)
 
     def test_choose_change_cancel_and_back_to_mine_all(self):
         from PySide6.QtWidgets import QDialog

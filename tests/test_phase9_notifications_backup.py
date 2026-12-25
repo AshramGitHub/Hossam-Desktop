@@ -22,13 +22,12 @@ class TestPhase9StaticAndStructure(unittest.TestCase):
 
     def test_notifications_removed_seen_by_co_and_counts_unread(self):
         sv_src = self._read("app/services.py")
-        self.assertIn('_NOTIFY = ("create", "response_complete")', sv_src)
+        self.assertIn('_NOTIFY = ("create",)', sv_src)
 
         ui_src = self._read("app/ui_dashboard.py")
         tree = ast.parse(ui_src)
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NotificationsPage")
         cls_src = ast.get_source_segment(ui_src, cls) or ""
-        self.assertNotIn("Seen by CO", cls_src)
         self.assertNotIn("شاهدها القائد", cls_src)
         self.assertIn('n["unread"]', cls_src)
 

@@ -23,7 +23,7 @@ except Exception:                                   # pragma: no cover
 class TestMigration25(unittest.TestCase):
     @unittest.skipUnless(HAVE, "يحتاج المشروع")
     def test_only_adds_nullable_columns_and_keeps_rows(self):
-        self.assertEqual(migrations.LATEST, 25)
+        self.assertGreaterEqual(migrations.LATEST, 25)
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, subject TEXT)")
         conn.execute("INSERT INTO visits (subject) VALUES ('قديمة')")

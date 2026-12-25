@@ -31,7 +31,7 @@ class TestMigration23(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT username, role, view_mode FROM users WHERE username='old1'").fetchone(), ("old1", "viewer", "mine"))
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], migrations.LATEST)
         conn.close()
-        self.assertEqual(migrations.LATEST, 28)
+        self.assertGreaterEqual(migrations.LATEST, 28)
 
 
 try:

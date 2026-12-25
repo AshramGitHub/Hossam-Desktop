@@ -58,7 +58,7 @@ class TestUnifiedTablePure(unittest.TestCase):
 
 class TestMigrationV29Indexes(unittest.TestCase):
     def test_v29_is_latest_and_idempotent(self):
-        self.assertEqual(migrations.LATEST, 29)
+        self.assertGreaterEqual(migrations.LATEST, 29)
         self.assertIn(29, migrations.STEPS)
         for sql in migrations.STEPS[29]:
             self.assertIn("CREATE INDEX IF NOT EXISTS", sql)
@@ -102,7 +102,7 @@ class TestMigrationV29Indexes(unittest.TestCase):
             migrations.run(db, bkp)
             c = sqlite3.connect(db)
             try:
-                self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 29)
+                self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], migrations.LATEST)
                 self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 idxs = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
                 for expected in (

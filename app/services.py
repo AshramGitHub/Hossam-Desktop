@@ -1844,7 +1844,8 @@ def unmark_seen(record_id: int, kind: str = "correspondence") -> None:
 
 
 # ---------------------------------------------------------------- الإشعارات
-_NOTIFY = ("create", "response_complete")
+_NOTIFY = ("create",)                       # الردود لم تعد إشعارات: الجديد ثم Seen فقط
+NOTIFY_RETENTION_DAYS = 30                  # المقروء الأقدم من ذلك يُحذف تلقائيًا
 
 
 _VISIT_NOTICES = ("visit_soon", "visit_today", "visit_needs_report")      # تنبيهات الزيارات (من «النظام»)
@@ -1975,14 +1976,16 @@ def notification_count() -> int:
 
 
 def notifications(limit: int = 100) -> list[dict]:
-    """آخر الإشعارات السارية (المقروء وغير المقروء) مع نصها الجاهز للحساب الحالي فقط: مكاتبة/إشارة جديدة، تم الرد، وتنبيهات الزيارات والطلعات."""
+    """آخر الإشعارات السارية (المقروء الأقدم من NOTIFY_RETENTION_DAYS يومًا لا يظهر = يُمسح تلقائيًا) مع نصها الجاهز للحساب الحالي فقط: مكاتبة/إشارة جديدة، تم الرد، وتنبيهات الزيارات والطلعات."""
     me = require("view")
     out: list[dict] = []
+    cutoff = datetime.now() - timedelta(days=NOTIFY_RETENTION_DAYS)
     with Session() as s:
         user = s.get(User, me.id)
         read_id = user.notif_read_id if user else 0
         read = _individually_read(s, me.id)
-        events = _visible_events(s, me, None, limit)
+        events = [(a, r) for a, r in _visible_events(s, me, None, None)
+                  if a.id > read_id and a.id not in read or a.timestamp >= cutoff][: (limit or 10**9)]
         vrecs = [rec for a, rec in events if a.entity == "visit"]
         vdicts = {}
         if vrecs:
