@@ -17,13 +17,14 @@ GROUPS = (
     ("position", "⭐  الأعمال الإضافية", "العمل الإضافي"),
 )
 
-# ألوان مميزة لكل نوع متأخر (نص + خلفية فاتحة للجدول والتقرير المطبوع)
+# ألوان متناسقة ومميزة لكل نوع متأخر (نص + خلفية فاتحة + إطار للجدول والـ PDF)
 TYPE_META = {
-    "reply":   {"label": "رد",     "icon": "↩", "fg": "#c2410c", "bg": "#fff7ed", "border": "#fdba74"},
-    "present": {"label": "عرض",    "icon": "👁", "fg": "#6d28d9", "bg": "#f5f3ff", "border": "#c4b5fd"},
-    "dist":    {"label": "توزيعة", "icon": "📬", "fg": "#0369a1", "bg": "#f0f9ff", "border": "#7dd3fc"},
-    "visit":   {"label": "زيارة",  "icon": "🏢", "fg": "#b45309", "bg": "#fffbeb", "border": "#fcd34d"},
+    "reply":   {"label": "ردود",    "short": "رد",     "icon": "↩", "fg": "#c2410c", "bg": "#fff7ed", "border": "#fdba74", "accent": "#ea580c"},
+    "present": {"label": "عرض",     "short": "عرض",    "icon": "👁", "fg": "#5b21b6", "bg": "#f5f3ff", "border": "#c4b5fd", "accent": "#7c3aed"},
+    "dist":    {"label": "توزيعات", "short": "توزيعة", "icon": "📬", "fg": "#0369a1", "bg": "#f0f9ff", "border": "#7dd3fc", "accent": "#0284c7"},
+    "visit":   {"label": "زيارات",  "short": "زيارة",  "icon": "🏢", "fg": "#0f766e", "bg": "#f0fdfa", "border": "#5eead4", "accent": "#0d9488"},
 }
+ALL_TYPES = ("reply", "present", "dist", "visit")
 
 KIND_LABELS = {"correspondence": "مكاتبة", "signal": "إشارة", "visit": "زيارة"}
 
@@ -242,71 +243,179 @@ def export_excel(data: dict, only_with_delays: bool = True) -> Path:
     return path
 
 
-def build_html(data: dict, only_with_delays: bool = True, selected_group: str | None = None) -> str:
-    """HTML عربي RTL ملوّن جاهز للطباعة أو التصدير إلى PDF للعرض الصباحي على القائد."""
+def build_html(
+    data: dict,
+    *,
+    only_with_delays: bool = True,
+    groups: list[str] | None = None,
+    types: list[str] | None = None,
+    show_kpis: bool = True,
+    include_details: bool = False,
+    selected_only: tuple[str, int] | None = None,
+    custom_title: str = "",
+    show_signature: bool = True,
+    selected_group: str | None = None,
+) -> str:
+    """HTML عربي RTL منسّق بمستوى عرض قيادي للطباعة أو التصدير إلى PDF حسب ما يختاره المستخدم بالضبط."""
+    active_types = [t for t in ALL_TYPES if (types is None or t in types)] or list(ALL_TYPES)
+    if selected_only is not None:
+        chosen_groups = [g for g in GROUPS if g[0] == selected_only[0]]
+    elif groups is not None:
+        chosen_groups = [g for g in GROUPS if g[0] in groups]
+    elif selected_group is not None:
+        chosen_groups = [g for g in GROUPS if g[0] == selected_group]
+    else:
+        chosen_groups = list(GROUPS)
+    if not chosen_groups:
+        chosen_groups = list(GROUPS)
+
     t = data["totals"]
     dt = data["generated_at"].strftime("%d/%m/%Y — %H:%M")
+    sub_note = custom_title.strip() or "بيان متأخرات المركب مقسّم حسب الجهات والأنواع"
+    filtered_total = sum(t.get(k, 0) for k in active_types)
+
     parts = [
         "<!DOCTYPE html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><style>"
-        "body{font-family:'Segoe UI',Tahoma,Arial;color:#0f172a;font-size:12px;margin:16px;}"
-        "h1{color:#0f2547;font-size:20px;margin:0 0 4px 0;text-align:center;}"
-        ".sub{color:#475569;text-align:center;margin:0 0 14px 0;font-size:12px;}"
-        ".kpis{width:100%;border-collapse:separate;border-spacing:8px;margin-bottom:14px;}"
-        ".kpi{border:1px solid #cbd5e1;border-radius:8px;padding:8px;text-align:center;}"
-        ".kpi b{font-size:18px;display:block;}"
-        "h2{color:#14284b;font-size:15px;border-bottom:2px solid #d4af37;padding-bottom:4px;margin:16px 0 8px 0;}"
-        "table.tbl{width:100%;border-collapse:collapse;margin-bottom:12px;}"
-        "table.tbl th{background:#0f2547;color:white;padding:6px 8px;text-align:right;font-size:12px;}"
-        "table.tbl td{border:1px solid #e2e8f0;padding:5px 8px;font-size:12px;}"
+        "body{font-family:'Segoe UI',Tahoma,Arial;color:#0f172a;font-size:11.5px;margin:14px 18px;background:#ffffff;}"
+        ".banner{background:#0f2547;color:#ffffff;border-radius:10px;padding:12px 16px;border-bottom:3px solid #d4a017;margin-bottom:12px;}"
+        ".banner h1{margin:0 0 3px 0;font-size:18px;color:#ffd27a;text-align:center;letter-spacing:0.3px;}"
+        ".banner .sub{margin:0;font-size:11.5px;color:#e2e8f0;text-align:center;}"
+        ".banner .meta{margin-top:4px;font-size:10.5px;color:#cbd5e1;text-align:center;}"
+        ".kpis{width:100%;border-collapse:separate;border-spacing:6px;margin:0 0 12px 0;}"
+        ".kpi{border:1px solid #cbd5e1;border-radius:8px;padding:7px 6px;text-align:center;}"
+        ".kpi b{font-size:17px;display:block;margin-bottom:1px;}"
+        ".kpi span{font-size:10.5px;font-weight:bold;}"
+        "h2{color:#0f2547;font-size:13.5px;background:#f1f5f9;border-right:4px solid #d4a017;"
+        "padding:5px 10px;border-radius:4px;margin:14px 0 6px 0;page-break-after:avoid;}"
+        "table.tbl{width:100%;border-collapse:collapse;margin-bottom:10px;}"
+        "table.tbl th{background:#16315c;color:#ffffff;padding:6px 7px;text-align:right;font-size:11px;border:1px solid #16315c;}"
+        "table.tbl td{border:1px solid #e2e8f0;padding:5px 7px;font-size:11px;vertical-align:middle;}"
+        "table.tbl tr:nth-child(even){background:#f8fafc;}"
+        ".c{text-align:center;}"
         ".b-reply{background:#fff7ed;color:#c2410c;font-weight:bold;text-align:center;}"
-        ".b-present{background:#f5f3ff;color:#6d28d9;font-weight:bold;text-align:center;}"
+        ".b-present{background:#f5f3ff;color:#5b21b6;font-weight:bold;text-align:center;}"
         ".b-dist{background:#f0f9ff;color:#0369a1;font-weight:bold;text-align:center;}"
-        ".b-visit{background:#fffbeb;color:#b45309;font-weight:bold;text-align:center;}"
+        ".b-visit{background:#f0fdfa;color:#0f766e;font-weight:bold;text-align:center;}"
         ".b-tot{background:#fef2f2;color:#b91c1c;font-weight:bold;text-align:center;}"
+        ".b-ok{background:#f0fdf4;color:#15803d;font-weight:bold;text-align:center;}"
         ".zero{color:#94a3b8;text-align:center;}"
+        ".det-box{margin:4px 0 10px 0;page-break-inside:avoid;}"
+        ".det-head{font-size:11.5px;font-weight:bold;color:#14284b;margin:4px 0 4px 0;}"
+        "table.det{width:100%;border-collapse:collapse;margin-bottom:6px;}"
+        "table.det th{background:#e2e8f0;color:#1e293b;padding:4px 6px;font-size:10px;text-align:right;border:1px solid #cbd5e1;}"
+        "table.det td{border:1px solid #e2e8f0;padding:4px 6px;font-size:10px;}"
+        ".sig{width:100%;margin-top:18px;border-top:1px dashed #cbd5e1;padding-top:10px;page-break-inside:avoid;}"
+        ".sig td{font-size:11px;color:#334155;padding:2px 8px;}"
         "</style></head><body>",
-        "<h1>☀ التقرير الصباحي — بيان متأخرات المركب</h1>",
-        f"<p class='sub'>سجم القدير — تاريخ البيان: {escape(dt)}</p>",
-        "<table class='kpis'><tr>"
-        f"<td class='kpi' style='background:#fef2f2;color:#b91c1c;'><b>{t['total']}</b>إجمالي المتأخرات</td>"
-        f"<td class='kpi' style='background:#fff7ed;color:#c2410c;'><b>{t['reply']}</b>↩ ردود</td>"
-        f"<td class='kpi' style='background:#f5f3ff;color:#6d28d9;'><b>{t['present']}</b>👁 عرض</td>"
-        f"<td class='kpi' style='background:#f0f9ff;color:#0369a1;'><b>{t['dist']}</b>📬 توزيعات</td>"
-        f"<td class='kpi' style='background:#fffbeb;color:#b45309;'><b>{t['visit']}</b>🏢 زيارات</td>"
-        "</tr></table>",
+        "<div class='banner'>"
+        "<h1>☀ التقرير الصباحي — موقف متأخرات المركب</h1>"
+        f"<p class='sub'>{escape(sub_note)}</p>"
+        f"<p class='meta'>سجم القدير &nbsp;|&nbsp; تاريخ ووقت البيان: {escape(dt)}</p>"
+        "</div>",
     ]
-    groups = [g for g in GROUPS if selected_group is None or g[0] == selected_group]
-    for gtype, title, one in groups:
-        rows = data["sections"].get(gtype, [])
-        if only_with_delays:
-            rows = [r for r in rows if r["total"] > 0]
+
+    if show_kpis:
+        kpi_cells = [
+            f"<td class='kpi' style='background:#fef2f2;color:#b91c1c;border-color:#fca5a5;'><b>{filtered_total}</b><span>إجمالي المتأخرات</span></td>"
+        ]
+        for tk in active_types:
+            m = TYPE_META[tk]
+            kpi_cells.append(
+                f"<td class='kpi' style='background:{m['bg']};color:{m['fg']};border-color:{m['border']};'>"
+                f"<b>{t.get(tk, 0)}</b><span>{m['icon']} {m['label']}</span></td>"
+            )
+        parts.append("<table class='kpis'><tr>" + "".join(kpi_cells) + "</tr></table>")
+
+    for gtype, title, one in chosen_groups:
+        raw_rows = data["sections"].get(gtype, [])
+        if selected_only is not None and selected_only[0] == gtype:
+            raw_rows = [r for r in raw_rows if r["id"] == selected_only[1]]
+
+        rows = []
+        for r in raw_rows:
+            row_tot = sum(r.get(tk, 0) for tk in active_types)
+            if only_with_delays and selected_only is None and row_tot == 0:
+                continue
+            rows.append((r, row_tot))
+
         parts.append(f"<h2>{escape(title)} ({len(rows)})</h2>")
         if not rows:
-            parts.append("<p style='color:#15803d;font-weight:bold;'>✔ لا توجد متأخرات في هذا القسم.</p>")
+            parts.append("<p style='color:#15803d;font-weight:bold;margin:4px 8px 10px;'>✔ لا توجد متأخرات مطابقة للخيارات المحددة في هذا القسم.</p>")
             continue
+
         has_branch = gtype in ("department", "person")
-        parts.append("<table class='tbl'><thead><tr><th>#</th><th>" + escape(one) + "</th>"
-                     + ("<th>الفرع</th>" if has_branch else "")
-                     + "<th style='text-align:center;'>الإجمالي</th><th style='text-align:center;'>↩ ردود</th>"
-                     "<th style='text-align:center;'>👁 عرض</th><th style='text-align:center;'>📬 توزيعات</th>"
-                     "<th style='text-align:center;'>🏢 زيارات</th></tr></thead><tbody>")
-        for idx, r in enumerate(rows, 1):
+        th_types = "".join(
+            f"<th class='c'>{TYPE_META[tk]['icon']} {TYPE_META[tk]['label']}</th>" for tk in active_types
+        )
+        parts.append(
+            "<table class='tbl'><thead><tr><th class='c' style='width:30px;'>#</th><th>" + escape(one) + "</th>"
+            + ("<th>الفرع</th>" if has_branch else "")
+            + "<th class='c'>الإجمالي</th>" + th_types + "</tr></thead><tbody>"
+        )
+        for idx, (r, row_tot) in enumerate(rows, 1):
             def _cell(val: int, cls: str) -> str:
                 return f"<td class='{cls}'>{val}</td>" if val else "<td class='zero'>—</td>"
+
+            tot_cls = "b-tot" if row_tot else "b-ok"
+            type_cells = "".join(_cell(r.get(tk, 0), f"b-{tk}") for tk in active_types)
             parts.append(
-                f"<tr><td>{idx}</td><td><b>{escape(r['name'])}</b></td>"
+                f"<tr><td class='c'>{idx}</td><td><b>{escape(r['name'])}</b></td>"
                 + (f"<td>{escape(r['extra'] or '—')}</td>" if has_branch else "")
-                + _cell(r["total"], "b-tot") + _cell(r["reply"], "b-reply")
-                + _cell(r["present"], "b-present") + _cell(r["dist"], "b-dist") + _cell(r["visit"], "b-visit")
-                + "</tr>"
+                + f"<td class='{tot_cls}'>{row_tot}</td>" + type_cells + "</tr>"
             )
         parts.append("</tbody></table>")
+
+        if include_details:
+            for r, row_tot in rows:
+                det_items = [it for it in r.get("items", []) if it["type"] in active_types]
+                if not det_items:
+                    continue
+                parts.append(f"<div class='det-box'><div class='det-head'>▸ تفاصيل متأخرات «{escape(r['name'])}» ({len(det_items)} بند):</div>")
+                parts.append(
+                    "<table class='det'><thead><tr><th style='width:75px;'>النوع</th><th style='width:65px;'>الوحدة</th>"
+                    "<th style='width:70px;'>الرقم</th><th>الموضوع / العنوان</th><th style='width:95px;'>مدة الانتظار</th><th style='width:115px;'>الحالة</th></tr></thead><tbody>"
+                )
+                for it in det_items:
+                    m = TYPE_META[it["type"]]
+                    parts.append(
+                        f"<tr style='background:{m['bg']};'>"
+                        f"<td style='color:{m['fg']};font-weight:bold;text-align:center;'>{m['icon']} {m['short']}</td>"
+                        f"<td class='c'>{escape(it['kind_label'])}</td>"
+                        f"<td class='c'>{escape(it['number'])}</td>"
+                        f"<td>{escape(it['title'])}</td>"
+                        f"<td class='c'>{escape(it['wait_text'] or '—')}</td>"
+                        f"<td>{escape(it['state_label'])}</td></tr>"
+                    )
+                parts.append("</tbody></table></div>")
+
+    if show_signature:
+        by_txt = escape(data.get("by") or "—")
+        parts.append(
+            "<table class='sig'><tr>"
+            f"<td><b>أُعدّ بمعرفة:</b> {by_txt}</td>"
+            f"<td style='text-align:center;'><b>التاريخ:</b> {escape(data['generated_at'].strftime('%d/%m/%Y'))}</td>"
+            "<td style='text-align:left;'><b>يعتمد / القائد:</b> ________________________</td>"
+            "</tr></table>"
+        )
+
     parts.append("</body></html>")
     return "".join(parts)
 
 
-def export_pdf(data: dict, only_with_delays: bool = True, selected_group: str | None = None) -> Path:
-    """تصدير التقرير الصباحي إلى PDF عربي RTL ملوّن جاهز للطباعة والعرض على القائد."""
+def export_pdf(
+    data: dict,
+    *,
+    only_with_delays: bool = True,
+    groups: list[str] | None = None,
+    types: list[str] | None = None,
+    show_kpis: bool = True,
+    include_details: bool = False,
+    selected_only: tuple[str, int] | None = None,
+    custom_title: str = "",
+    show_signature: bool = True,
+    selected_group: str | None = None,
+) -> Path:
+    """تصدير التقرير الصباحي إلى PDF عربي RTL ملوّن ومخصّص جاهز للطباعة والعرض على القائد."""
     security.require("view")
     from PySide6.QtGui import QPageLayout, QPageSize, QTextDocument
     from PySide6.QtPrintSupport import QPrinter
@@ -319,7 +428,18 @@ def export_pdf(data: dict, only_with_delays: bool = True, selected_group: str | 
     printer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     printer.setPageOrientation(QPageLayout.Orientation.Portrait)
     doc = QTextDocument()
-    doc.setHtml(build_html(data, only_with_delays=only_with_delays, selected_group=selected_group))
+    doc.setHtml(build_html(
+        data,
+        only_with_delays=only_with_delays,
+        groups=groups,
+        types=types,
+        show_kpis=show_kpis,
+        include_details=include_details,
+        selected_only=selected_only,
+        custom_title=custom_title,
+        show_signature=show_signature,
+        selected_group=selected_group,
+    ))
     doc.print_(printer)
     reports._audit_export("morning_report_pdf", data["totals"]["total"], path)
     return path

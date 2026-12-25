@@ -651,14 +651,15 @@ class PendingPage(QWidget):
         sub = QLabel("لكل سجل بطاقة بما هو معلّق عليه. اضغط «تم» على البند لإنجازه مباشرة. وما أُنجز يجده في تبويب «مهام أنجزت»."); sub.setObjectName("pageSub")
         sub.setWordWrap(True)
         titles.addWidget(page_title("مركز المتابعة")); titles.addWidget(sub)
-        self.btn_morning = make_button("☀  التقرير الصباحي", self.open_morning_report, "primary")
-        self.btn_morning.setToolTip("بيان متأخرات المركب مقسّمة حسب الأفرع والأقسام والضباط والأعمال الإضافية مع التمييز اللوني")
+        self.btn_morning = make_button("☀  التقرير الصباحي", self._toggle_morning, "primary")
+        self.btn_morning.setCheckable(True)
+        self.btn_morning.setToolTip("فتح التقرير الصباحي (موقف متأخرات المركب) مباشرة داخل مركز المتابعة")
         self.btn_morning.setStyleSheet(
             "QPushButton { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0f2547, stop:1 #1e3a6d);"
             " color: #ffd27a; border: 2px solid #d4a017; border-radius: 9px; padding: 7px 16px;"
             " font-weight: bold; font-size: 13px; }"
             "QPushButton:hover { background: #1e3a6d; color: #fff1cc; border-color: #f5c242; }"
-            "QPushButton:pressed { background: #0a1930; }"
+            "QPushButton:checked { background: #d4a017; color: #0f2547; border-color: #0f2547; }"
         )
         self.btn_report = make_button("🖨  تقرير المتابعة", self.open_report, "success")      # تقرير قابل للطباعة بالأعمال المتأخرة وغير المكتملة
         actions = QWidget(); flow = FlowLayout(actions, 0, 8, 6)                              # الأزرار تلتف تحت العنوان لو ضاق العرض
@@ -666,6 +667,7 @@ class PendingPage(QWidget):
             flow.addWidget(b)
         top.addLayout(titles, 1); top.addWidget(actions, 0, Qt.AlignmentFlag.AlignTop)
         layout = QVBoxLayout(self); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(8)
+        self._main_layout = layout
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)          # البطاقة تتكيّف مع العرض (التفاف النص) بدل التمرير الأفقي
         from .ui_scope import follow_scope
         follow_scope(self, lambda _m: self._reset())                    # نطاق العرض الموحّد (الزر في الشريط العلوي المشترك)
@@ -680,6 +682,8 @@ class PendingPage(QWidget):
         self.dist_view = ElectronicDistributionsPage(embedded=True, initial_status="pending")
         self.dist_view.setVisible(False)
         layout.addWidget(self.dist_view, 1)
+        self._morning_mode = False
+        self._morning_view = None
         self.items: list[dict] = []
         self.done_items: list[dict] = []
         self._cache: dict | None = None                                 # تخزين آخر تحميل لتبديل التبويبات فوريًا بدون إعادة استعلام القاعدة
@@ -713,6 +717,11 @@ class PendingPage(QWidget):
     @safe
     def _on_segment_changed(self, _seg: str = "") -> None:
         """التبديل بين تبويبات مركز المتابعة فوريًا من البيانات المحمّلة دون إعادة استعلام القاعدة بالكامل."""
+        if self._morning_mode:
+            self._morning_mode = False
+            self.btn_morning.blockSignals(True); self.btn_morning.setChecked(False); self.btn_morning.blockSignals(False)
+            if self._morning_view is not None:
+                self._morning_view.setVisible(False)
         self.limit = self.PAGE
         if self._cache is None:
             self.refresh()
@@ -792,9 +801,18 @@ class PendingPage(QWidget):
                                              d["end_at"] if d["state"]["key"] == vo.NEEDS_COMPLETION else d["start_at"]))
             cache["voy_rows"] = voy_rows
             cache["voy_has_links"] = True
+        if self._morning_mode:
+            for w in (self.active_filters, self.panel_card, self.summary, self.scroll, self.dist_view):
+                w.setVisible(False)
+            self._ensure_morning_view().setVisible(True)
+            self._ensure_morning_view().refresh()
+            return
+        if self._morning_view is not None:
+            self._morning_view.setVisible(False)
         is_dist = seg == "dist"
         for w in (self.summary, self.scroll):
             w.setVisible(not is_dist)
+        self.active_filters.setVisible(bool(panel_active_chips(self.panel)) and not is_dist)
         self.panel_card.setVisible(self.toggle.isChecked() and not is_dist)
         self.dist_view.setVisible(is_dist)
         if is_dist:
@@ -1079,10 +1097,30 @@ class PendingPage(QWidget):
         from .ui_follow_report import FollowReportDialog
         FollowReportDialog(self.window()).exec()
 
+    def _ensure_morning_view(self):
+        if self._morning_view is None:
+            from .ui_morning_report import MorningReportView
+            self._morning_view = MorningReportView(self, scoped=False, show_back=True)
+            self._morning_view.back_requested.connect(lambda: self._toggle_morning(False))
+            self._morning_view.setVisible(False)
+            self._main_layout.addWidget(self._morning_view, 1)
+        return self._morning_view
+
+    @safe
+    def _toggle_morning(self, checked: bool | None = None) -> None:
+        on = self.btn_morning.isChecked() if checked is None else bool(checked)
+        self._morning_mode = on
+        self.btn_morning.blockSignals(True); self.btn_morning.setChecked(on); self.btn_morning.blockSignals(False)
+        if on:
+            self.toggle.setChecked(False)
+        if self._cache is None and not on:
+            self.refresh()
+            return
+        self._render_current()
+
     @safe
     def open_morning_report(self) -> None:
-        from .ui_morning_report import MorningReportDialog
-        MorningReportDialog(self.window(), scoped=False).exec()
+        self._toggle_morning(True)
 
     @safe
     def export(self) -> None:
