@@ -58,7 +58,7 @@ if errorlevel 1 (
   )
 )
 
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name CorrespondenceSystem --collect-data tzdata --collect-all cryptography --hidden-import PySide6.QtPrintSupport --hidden-import app.crypto_utils --icon "app\resources\app.ico" --add-data "app\resources;app\resources" main.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --noupx --windowed --name CorrespondenceSystem --collect-data tzdata --collect-all cryptography --hidden-import PySide6.QtPrintSupport --hidden-import app.crypto_utils --icon "app\resources\app.ico" --add-data "app\resources;app\resources" main.py
 if errorlevel 1 (
   echo Build failed.
   pause

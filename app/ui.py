@@ -4069,34 +4069,72 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(780, 500)
         self.setStyleSheet(STYLE)
 
-        self.home, self.list_page = DashboardPage(), ListPage("correspondence")
-        self.signals_page = ListPage("signal")
-        self.pending_page = PendingPage()
-        self.notify_page = NotificationsPage()
-        from .ui_visits import VisitsPage        # استيراد متأخر: الصفحة تعتمد على عناصر هذا الملف
-        from .ui_voyages import VoyagesPage
-        self.visits_page = VisitsPage()
-        self.voyages_page = VoyagesPage()
-        self.lists_page = ListsPage() if security.can("manage_lists") else None
+        self.home = DashboardPage()
+        self._page_factories: dict[str, object] = {}
+        self._built_pages: dict[str, QWidget] = {"لوحة المعلومات": self.home}
+
+        def _make_list(kind: str):
+            p = ListPage(kind)
+            p.changed.connect(self._update_badges)
+            return p
+
+        def _make_pending():
+            p = PendingPage()
+            p.changed.connect(self.refresh_all)
+            p.open_distribution.connect(self.open_distribution_view)
+            return p
+
+        def _make_notify():
+            p = NotificationsPage()
+            p.unread_changed.connect(self._update_badges)
+            return p
+
+        def _make_visits():
+            from .ui_visits import VisitsPage
+            return VisitsPage()
+
+        def _make_voyages():
+            from .ui_voyages import VoyagesPage
+            return VoyagesPage()
+
+        def _make_dist():
+            from .ui_distribution import ElectronicDistributionsPage
+            return ElectronicDistributionsPage()
+
+        def _make_backup():
+            p = BackupPage()
+            p.restored.connect(self.after_restore)
+            p.saved.connect(lambda: self._update_backup_note())
+            return p
+
         # ترتيب القائمة الجانبية: لوحة المعلومات، مركز المتابعة، التوزيعات الإلكترونية، المكاتبات، الإشارات، الزيارات، طلعات الإبحار، الإشعارات،
         # ثم (حسب الصلاحية) إدارة القوائم، النسخ الاحتياطي، المستخدمون، سجل الأحداث
-        from .ui_distribution import ElectronicDistributionsPage       # صفحة مستقلة لكل الأدوار بعد «مركز المتابعة» مباشرة
-        self.distributions_page = ElectronicDistributionsPage()
-        self.pages = [("لوحة المعلومات", self.home), ("مركز المتابعة", self.pending_page),
-                      ("التوزيعات الإلكترونية", self.distributions_page),
-                      ("المكاتبات والبحث", self.list_page), ("الإشارات والبحث", self.signals_page),
-                      ("الزيارات", self.visits_page), ("طلعات الإبحار", self.voyages_page), ("الإشعارات", self.notify_page)]
-        if self.lists_page:
-            self.pages.append(("إدارة القوائم", self.lists_page))
+        specs: list[tuple[str, object]] = [
+            ("لوحة المعلومات", None),
+            ("مركز المتابعة", _make_pending),
+            ("التوزيعات الإلكترونية", _make_dist),
+            ("المكاتبات والبحث", lambda: _make_list("correspondence")),
+            ("الإشارات والبحث", lambda: _make_list("signal")),
+            ("الزيارات", _make_visits),
+            ("طلعات الإبحار", _make_voyages),
+            ("الإشعارات", _make_notify),
+        ]
+        if security.can("manage_lists"):
+            specs.append(("إدارة القوائم", ListsPage))
         if security.can("backup"):
-            self.backup_page = BackupPage()
-            self.backup_page.restored.connect(self.after_restore)
-            self.backup_page.saved.connect(lambda: self._update_backup_note())
-            self.pages.append(("النسخ الاحتياطي", self.backup_page))
+            specs.append(("النسخ الاحتياطي", _make_backup))
         if security.can("manage_users"):
-            self.pages.append(("المستخدمون", UsersPage()))
+            specs.append(("المستخدمون", UsersPage))
         if security.can("view_audit"):
-            self.pages.append(("سجل الأحداث", AuditPage()))
+            specs.append(("سجل الأحداث", AuditPage))
+
+        self.pages: list[tuple[str, QWidget]] = []
+        for name, factory in specs:
+            if name in self._built_pages:
+                self.pages.append((name, self._built_pages[name]))
+            else:
+                self._page_factories[name] = factory
+                self.pages.append((name, QWidget()))
 
         self.sidebar = QListWidget(); self.sidebar.setObjectName("sidebar")
         icons = {"لوحة المعلومات": "📊", "المكاتبات والبحث": "📨", "الإشارات والبحث": "📡", "مركز المتابعة": "✅",
@@ -4198,11 +4236,6 @@ class MainWindow(QMainWindow):
         central = QWidget(); row = QHBoxLayout(central); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(0)
         row.addWidget(side); row.addWidget(right, 1)
         self.setCentralWidget(central)
-        self.notify_page.unread_changed.connect(self._update_badges)
-        self.list_page.changed.connect(self._update_badges)
-        self.signals_page.changed.connect(self._update_badges)
-        self.pending_page.changed.connect(self.refresh_all)
-        self.pending_page.open_distribution.connect(self.open_distribution_view)
         self._backup_done.connect(self._update_backup_note, Qt.ConnectionType.QueuedConnection)
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=lambda: self.current_list().add_item())
@@ -4213,6 +4246,67 @@ class MainWindow(QMainWindow):
         self.sidebar.setCurrentRow(0)
         self._apply_sidebar_state()
         self._start_background_services()
+
+    def _ensure_index(self, index: int) -> QWidget:
+        """يبني الصفحة الكسولة عند أول فتح أو وصول لها ويستبدلها مكان الـ placeholder في QStackedWidget."""
+        name, widget = self.pages[index]
+        if name in self._built_pages:
+            return self._built_pages[name]
+        factory = self._page_factories.pop(name, None)
+        if factory is None:
+            return widget
+        real = factory()
+        self._built_pages[name] = real
+        self.pages[index] = (name, real)
+        cur = self.stack.currentIndex()
+        self.stack.removeWidget(widget)
+        widget.deleteLater()
+        self.stack.insertWidget(index, real)
+        if cur == index:
+            self.stack.setCurrentIndex(index)
+        return real
+
+    def _ensure_page(self, name: str) -> QWidget | None:
+        for i, (n, _w) in enumerate(self.pages):
+            if n == name:
+                return self._ensure_index(i)
+        return None
+
+    @property
+    def list_page(self):
+        return self._ensure_page("المكاتبات والبحث")
+
+    @property
+    def signals_page(self):
+        return self._ensure_page("الإشارات والبحث")
+
+    @property
+    def pending_page(self):
+        return self._ensure_page("مركز المتابعة")
+
+    @property
+    def notify_page(self):
+        return self._ensure_page("الإشعارات")
+
+    @property
+    def visits_page(self):
+        return self._ensure_page("الزيارات")
+
+    @property
+    def voyages_page(self):
+        return self._ensure_page("طلعات الإبحار")
+
+    @property
+    def distributions_page(self):
+        return self._ensure_page("التوزيعات الإلكترونية")
+
+    @property
+    def lists_page(self):
+        return self._ensure_page("إدارة القوائم")
+
+    @property
+    def backup_page(self):
+        return self._ensure_page("النسخ الاحتياطي")
 
     def toggle_sidebar(self) -> None:
         """طي أو توسيع القائمة الجانبية وحفظ اختيار المستخدم."""
@@ -4267,12 +4361,15 @@ class MainWindow(QMainWindow):
             app_inst.installEventFilter(self._idle_filter)
         else:
             self._idle_filter = None
-        self.ping_timer = QTimer(self); self.ping_timer.setInterval(30_000)
+        is_net = sv.storage_info()["network"]
+        self.ping_timer = QTimer(self); self.ping_timer.setInterval(120_000 if is_net else 60_000)
         self.ping_timer.timeout.connect(self._ping)
         self.ping_timer.start()
-        self.refresh_timer = QTimer(self); self.refresh_timer.setInterval(45_000)
+        self.refresh_timer = QTimer(self); self.refresh_timer.setInterval(90_000 if is_net else 60_000)
         self.refresh_timer.timeout.connect(self.auto_refresh)
         self.refresh_timer.start()
+        from . import database as _db
+        self._last_db_sig = _db.db_signature()
         if security.can("backup"):
             QTimer.singleShot(500, self, self._run_startup_backups)
         self._update_backup_note()
@@ -4385,22 +4482,25 @@ class MainWindow(QMainWindow):
         if target.startswith("visit:"):
             self.open_visit(int(target.split(":", 1)[1]))
             return
-        for i, (name, page) in enumerate(self.pages):
+        for i, (name, _page) in enumerate(self.pages):
             if name == "الزيارات":
+                page = self._ensure_index(i)
                 self.sidebar.setCurrentRow(i)
                 page.show_segment(target)
 
     def open_voyages_view(self, target: str) -> None:
         """من مؤشر في لوحة المعلومات: إحصاءات الطلعات (stats) أو قائمة الطلعات بحالة معيّنة."""
-        for i, (name, page) in enumerate(self.pages):
+        for i, (name, _page) in enumerate(self.pages):
             if name == "طلعات الإبحار":
+                page = self._ensure_index(i)
                 self.sidebar.setCurrentRow(i)
                 page.show_target(target)
 
     def open_visit(self, visit_id: int) -> None:
         """يفتح صفحة الزيارات مع إبراز زيارة معيّنة وسجلاتها (من الإشعارات أو مركز المتابعة)."""
-        for i, (name, page) in enumerate(self.pages):
+        for i, (name, _page) in enumerate(self.pages):
             if name == "الزيارات":
+                page = self._ensure_index(i)
                 self.sidebar.setCurrentRow(i)
                 page.show_visit(visit_id)
 
@@ -4418,28 +4518,39 @@ class MainWindow(QMainWindow):
         """يفتح صفحة بالاسم (لا بالرقم) كي لا يتأثر بترتيب القائمة الجانبية."""
         for i, (n, _p) in enumerate(self.pages):
             if n == name:
+                self._ensure_index(i)
                 self.sidebar.setCurrentRow(i)
 
     def goto_notifications(self) -> None:
         for i, (name, _p) in enumerate(self.pages):
             if name == "الإشعارات":
+                self._ensure_index(i)
                 self.sidebar.setCurrentRow(i)
 
     def goto_backup(self) -> None:
         for i, (name, _p) in enumerate(self.pages):
             if name == "النسخ الاحتياطي":
+                self._ensure_index(i)
                 self.sidebar.setCurrentRow(i)
 
     def auto_refresh(self) -> None:
-        """تحديث الصفحة المفتوحة تلقائيًا لرؤية ما غيّره الآخرون، بدون مقاطعة من يكتب أو يحرّر."""
+        """تحديث الصفحة المفتوحة تلقائيًا لرؤية ما غيّره الآخرون فقط عندما تتغير قاعدة البيانات فعليًا (بلا حمل فارغ على السيرفر)."""
         if QApplication.activeModalWidget() is not None or not self.isActiveWindow():
             return
-        page = self.pages[self.sidebar.currentRow()][1]
+        from . import database as _db
+        sig = _db.db_signature()
+        if sig == getattr(self, "_last_db_sig", None):
+            return
+        self._last_db_sig = sig
+        idx = self.sidebar.currentRow()
+        if idx < 0 or idx >= len(self.pages):
+            return
+        page = self._ensure_index(idx)
         if isinstance(page, ListPage) and page.search_box.hasFocus():
             return
         try:
             if hasattr(page, "refresh"):
-                with perf.measure(f"تحديث تلقائي لصفحة «{self.pages[self.sidebar.currentRow()][0]}»"):
+                with perf.measure(f"تحديث تلقائي لصفحة «{self.pages[idx][0]}»"):
                     page.refresh()
             self._update_backup_note()
             self._update_badges()
@@ -4469,8 +4580,9 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def change_page(self, index: int) -> None:
+        page = self._ensure_index(index)
         self.stack.setCurrentIndex(index)
-        name, page = self.pages[index]
+        name = self.pages[index][0]
         if hasattr(page, "refresh"):
             with perf.measure(f"فتح صفحة «{name}»"):
                 page.refresh()

@@ -293,10 +293,16 @@ class ScopeToggle(QWidget):
         if value == VIEW_AS:
             self._choose()
             return
-        viewscope.clear_view_as()                        # الرجوع إلى «ما يخص حسابي» أو «عرض جميع البيانات» يلغي وضع الحساب المختار
-        mode = viewscope.set_mode(value)
-        self._last = value
-        BUS.changed.emit(mode)
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()
+        try:
+            viewscope.clear_view_as()                        # الرجوع إلى «ما يخص حسابي» أو «عرض جميع البيانات» يلغي وضع الحساب المختار
+            mode = viewscope.set_mode(value)
+            self._last = value
+            BUS.changed.emit(mode)
+        finally:
+            QApplication.restoreOverrideCursor()
 
     @safe
     def _choose(self) -> None:
@@ -305,11 +311,17 @@ class ScopeToggle(QWidget):
         dlg = AccountPickerDialog(self.window(), current["id"] if current else None)
         try:
             if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_id is not None:
-                viewscope.set_view_as(dlg.selected_id)
-                self.bar.set_value(VIEW_AS, emit=False)
-                self._last = VIEW_AS
-                self._sync_label()
-                BUS.changed.emit(VIEW_AS)
+                from PySide6.QtWidgets import QApplication
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    viewscope.set_view_as(dlg.selected_id)
+                    self.bar.set_value(VIEW_AS, emit=False)
+                    self._last = VIEW_AS
+                    self._sync_label()
+                    QApplication.processEvents()
+                    BUS.changed.emit(VIEW_AS)
+                finally:
+                    QApplication.restoreOverrideCursor()
             else:
                 self.bar.set_value(self._last, emit=False)
         finally:

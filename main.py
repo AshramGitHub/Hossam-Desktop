@@ -5,18 +5,41 @@ import sys
 import threading
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QApplication, QMessageBox
-
-from app import database, services
+from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import QApplication, QMessageBox, QSplashScreen
 
 _CRASH_FH = None
+
+
+def _make_splash() -> QSplashScreen:
+    """شاشة تحميل خفيفة تظهر فورًا عند الضغط على الأيقونة قبل استيراد SQLAlchemy وقاعدة البيانات."""
+    pm = QPixmap(440, 210)
+    pm.fill(QColor("#0f2547"))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QColor("#d4af37"))
+    p.drawRoundedRect(6, 6, 428, 198, 12, 12)
+    f1 = QFont("Segoe UI", 18); f1.setBold(True); p.setFont(f1)
+    p.setPen(QColor("#ffffff"))
+    p.drawText(pm.rect().adjusted(20, 38, -20, -90), Qt.AlignmentFlag.AlignCenter, "سجم القدير")
+    f2 = QFont("Segoe UI", 11); p.setFont(f2)
+    p.setPen(QColor("#cbd5e1"))
+    p.drawText(pm.rect().adjusted(20, 92, -20, -55), Qt.AlignmentFlag.AlignCenter, "نظام إدارة ومتابعة المكاتبات والإشارات")
+    f3 = QFont("Segoe UI", 10); p.setFont(f3)
+    p.setPen(QColor("#ffd27a"))
+    p.drawText(pm.rect().adjusted(20, 145, -20, -18), Qt.AlignmentFlag.AlignCenter, "جاري تشغيل النظام وتجهيز البيانات...")
+    p.end()
+    splash = QSplashScreen(pm, Qt.WindowType.WindowStaysOnTopHint)
+    splash.show()
+    QApplication.processEvents()
+    return splash
 
 
 def _install_crash_guards() -> None:
     """حماية ضد الإغلاق الصامت: يسجّل أي استثناء غير معالج في السجل ويفعّل faulthandler للأعطال الأصلية."""
     global _CRASH_FH
     try:
+        from app import database
         database.LOG_DIR.mkdir(parents=True, exist_ok=True)
         _CRASH_FH = open(database.LOG_DIR / "crash.log", "a", encoding="utf-8")
         faulthandler.enable(file=_CRASH_FH, all_threads=True)
@@ -43,16 +66,6 @@ def _install_crash_guards() -> None:
 
 
 def main() -> None:
-    _install_crash_guards()
-    try:
-        services.init_app()  # إنشاء المجلدات وقاعدة البيانات (مع ترحيل آمن وبنسخة احتياطية)
-    except Exception:
-        logging.getLogger(__name__).exception("فشل تجهيز قاعدة البيانات")
-        app = QApplication(sys.argv)
-        QMessageBox.critical(None, "خطأ", "تعذّر تجهيز قاعدة البيانات. لم يتم حذف أي بيانات. "
-                                          "راجع الملف logs/application.log، وستجد نسخة احتياطية في data/backups.")
-        sys.exit(1)
-
     app = QApplication(sys.argv)
     app.setApplicationName("CorrespondenceSystem")
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -68,6 +81,18 @@ def main() -> None:
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
 
+    splash = _make_splash()
+    _install_crash_guards()
+    from app import services
+    try:
+        services.init_app()  # إنشاء المجلدات وقاعدة البيانات (مع ترحيل آمن وبنسخة احتياطية)
+    except Exception:
+        splash.close()
+        logging.getLogger(__name__).exception("فشل تجهيز قاعدة البيانات")
+        QMessageBox.critical(None, "خطأ", "تعذّر تجهيز قاعدة البيانات. لم يتم حذف أي بيانات. "
+                                          "راجع الملف logs/application.log، وستجد نسخة احتياطية في data/backups.")
+        sys.exit(1)
+
     from app import ui, ui_admin
 
     ui.apply_app_font(app)
@@ -80,6 +105,7 @@ def main() -> None:
             pass
 
     ui.install_wheel_guard(app)
+    splash.close()
     while True:
         # أول تشغيل: إنشاء المدير. بعد ذلك: تسجيل الدخول.
         dialog = ui_admin.LoginDialog() if services.has_users() else ui_admin.FirstRunDialog()

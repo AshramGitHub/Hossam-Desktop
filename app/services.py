@@ -1894,7 +1894,7 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
     تُحمَّل السجلات والمهام والزيارات دفعة واحدة لكل نوع (بدون استعلام لكل إشعار) حتى لا تبطؤ على السيرفر/الشبكة.
     «جديدة» تزول بإنجاز مهام السجل، «تم الرد» تزول لو أُعيد فتح الرد، Seen تزول لو أُلغي التعليم؛
     وما لا يحتاج إجراءً يبقى إشعار وروده (معلومة)."""
-    q = _notification_query(me.id, me.username, after).order_by(AuditLog.id.desc()).limit(2000)
+    q = _notification_query(me.id, me.username, after).order_by(AuditLog.id.desc()).limit(600)
     events, seen_keys = [], set()
     for a in s.scalars(q).all():
         key = (a.entity, a.entity_id, a.action)

@@ -613,7 +613,7 @@ class DashboardPage(QWidget):
 class PendingPage(QWidget):
     """مركز المتابعة: كل سجل له بنود معلّقة في بطاقة واحدة (الرد والعرض) ومعها زر إنجاز سريع لكل بند.
     الأقدم انتظارًا أولًا، ولون مدة الانتظار يتدرج (أخضر ← كهرماني ← أحمر)."""
-    PAGE = 30
+    PAGE = 15
     changed = Signal()
     open_distribution = Signal(str, str)      # (kind, رقم السجل): للانتقال إلى صفحة «التوزيعات الإلكترونية»
 
@@ -876,7 +876,10 @@ class PendingPage(QWidget):
 
     def _more(self) -> None:
         self.limit += self.PAGE
-        self.refresh()
+        if self._cache is not None:
+            self._render_current()
+        else:
+            self.refresh()
 
     @staticmethod
     def _indicator(title: str, value, color: str) -> QWidget:
