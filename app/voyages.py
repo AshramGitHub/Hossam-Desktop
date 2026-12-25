@@ -606,8 +606,11 @@ def person_statistics(period: str = "all", custom_from: date | None = None, cust
             rows = [r for r in rows if r["id"] in voyage_ids]
         links = [(m.voyage_id, m.person_id) for m in s.scalars(select(VoyageMember)).all()]
         persons = list(s.scalars(select(Person)).all())
-        branches = {b.id: b.name for b in s.scalars(select(Branch)).all()}
-    out = aggregate_persons(rows, links, persons, branches, d_from, d_to, sort_by, branch_id, text, include_zero, include_upcoming)
+        all_b = list(s.scalars(select(Branch)).all())
+        branches = {b.id: b.name for b in all_b}
+        branch_rank = {b.id: (0, 1 if not b.sort_order else 0, b.sort_order or 0, b.name or "") for b in all_b}
+    out = aggregate_persons(rows, links, persons, branches, d_from, d_to, sort_by, branch_id, text, include_zero, include_upcoming,
+                            branch_rank=branch_rank)
     return {"persons": out, "range": (d_from, d_to), "sort": sort_by, "count_persons": len(out)}
 
 
