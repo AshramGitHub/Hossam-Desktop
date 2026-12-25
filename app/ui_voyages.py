@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QProgressBar, QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTimeEdit, QVBoxLayout, QWidget,
                                QFileDialog, QGridLayout)
 
-from . import clock, crew_report, security, services as sv, textutil, voyages as vo
+from . import clock, crew_report, security, services as sv, textutil, ui_table, voyages as vo
 from .ui import (REFRESH_TIP, DateRangeFilter, FilterBar, LookupPicker, SegmentBar, SelectRecordDialog, ask, fmt, fmt_dt, info, make_button,
                  make_date_edit, open_record_attachments, page_title, safe)
 
@@ -748,10 +748,10 @@ class VoyageLinksBox(QWidget):
 
 
 def voyages_table(rows: list[dict], with_members: bool = False) -> QTableWidget:
-    """جدول طلعات (للإحصاءات): الصف يحمل رقم الطلعة في عموده الأول (UserRole) لفتح التفاصيل بالضغط المزدوج.
-    الساعات والأميال غير المسجلة تظهر «غير مسجل» ولا تُعرض صفرًا."""
+    """جدول طلعات (للإحصاءات): قابل لتغيير عرض الأعمدة وسحبها والترتيب على أي عمود مع حفظ التفضيلات لكل مستخدم.
+    الصف يحمل رقم الطلعة في عموده الأول (UserRole) لفتح التفاصيل بالضغط المزدوج. الساعات والأميال غير المسجلة تظهر «غير مسجل» ولا تُعرض صفرًا."""
     headers = ["الطلعة", "البند", "البداية", "النهاية", "ساعات الإبحار", "الأميال البحرية"] + (["المشاركون"] if with_members else []) + ["الحالة"]
-    table = QTableWidget(len(rows), len(headers))
+    table = QTableWidget(0, len(headers))
     table.setHorizontalHeaderLabels(headers)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -759,21 +759,37 @@ def voyages_table(rows: list[dict], with_members: bool = False) -> QTableWidget:
     table.setAlternatingRowColors(True)
     table.verticalHeader().setVisible(False)
     table.verticalHeader().setDefaultSectionSize(32)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-    for i, r in enumerate(rows):
-        cells = [r["name"], r["category"] + (f" — رقم {r['item_number']}" if r.get("item_number") else ""), fmt_dt(r["start_at"]), fmt_dt(r["end_at"]),
-                 "غير مسجل" if r["sea_hours"] is None else num_text(r["sea_hours"]),
-                 "غير مسجل" if r["nautical_miles"] is None else num_text(r["nautical_miles"])]
-        if with_members:
-            cells.append(str(r.get("members", 0)))
-        cells.append(r["state_label"])
-        for j, text in enumerate(cells):
-            item = QTableWidgetItem(text)
-            if j == 0:
-                item.setData(Qt.ItemDataRole.UserRole, r["id"] if "id" in r else r["voyage_id"])
-            if text == "غير مسجل":
-                item.setForeground(QColor("#c62828"))
-            table.setItem(i, j, item)
+    def_widths = ({0: 190, 1: 150, 2: 135, 3: 135, 4: 110, 5: 115, 6: 90, 7: 115} if with_members
+                  else {0: 200, 1: 160, 2: 140, 3: 140, 4: 115, 5: 120, 6: 120})
+    ctrl = ui_table.configure_table(
+        table, "voyages_stats_members" if with_members else "voyages_stats",
+        def_widths, sortable=True, default_sort=None, stretch_last=False,
+    )
+    table._table_ctrl = ctrl
+    with ctrl.populating():
+        table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            cat = r["category"] + (f" — رقم {r['item_number']}" if r.get("item_number") else "")
+            cells = [
+                (r["name"], ui_table.sort_key_text(r["name"])),
+                (cat, ui_table.sort_key_text(cat)),
+                (fmt_dt(r["start_at"]), ui_table.sort_key_date(r["start_at"])),
+                (fmt_dt(r["end_at"]), ui_table.sort_key_date(r["end_at"])),
+                ("غير مسجل" if r["sea_hours"] is None else num_text(r["sea_hours"]),
+                 ui_table.sort_key_num(-1 if r["sea_hours"] is None else r["sea_hours"])),
+                ("غير مسجل" if r["nautical_miles"] is None else num_text(r["nautical_miles"]),
+                 ui_table.sort_key_num(-1 if r["nautical_miles"] is None else r["nautical_miles"])),
+            ]
+            if with_members:
+                m = r.get("members", 0)
+                cells.append((str(m), ui_table.sort_key_num(m)))
+            cells.append((r["state_label"], ui_table.sort_key_text(r["state_label"])))
+            vid = r["id"] if "id" in r else r["voyage_id"]
+            for j, (text, sk) in enumerate(cells):
+                item = ui_table.make_item(text, sk, user_data=vid if j == 0 else None)
+                if text == "غير مسجل":
+                    item.setForeground(QColor("#c62828"))
+                table.setItem(i, j, item)
     table.setMinimumHeight(min(380, 44 + 32 * max(len(rows), 1)))
     return table
 
@@ -1114,7 +1130,11 @@ class PersonStatsPanel(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(True); self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(34)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._table_ctrl = ui_table.configure_table(
+            self.table, "voyages_person_stats",
+            {0: 50, 1: 210, 2: 100, 3: 145, 4: 105, 5: 115, 6: 120, 7: 190},
+            sortable=True, default_sort=None, stretch_last=False, min_width=44,
+        )
         self.table.itemSelectionChanged.connect(self._show_details)
         self.note = QLabel("ⓘ")           # الشرح الطويل في التلميح لتوفير ارتفاع الصفحة
         self.note.setToolTip("تُحتسب ساعات ومسافة الطلعة كاملة لكل فرد شارك فيها دون تقسيم، فلا يصح جمع الأفراد للحصول على إجمالي السفينة. "
@@ -1174,31 +1194,54 @@ class PersonStatsPanel(QWidget):
         self.branch.setCurrentIndex(max(self.branch.findData(current), 0))
         self.branch.blockSignals(False)
 
+    def _selected_person(self) -> dict | None:
+        row = self.table.currentRow()
+        if not 0 <= row < self.table.rowCount():
+            return None
+        first = self.table.item(row, 0)
+        pid = first.data(Qt.ItemDataRole.UserRole) if first is not None else None
+        if pid is not None:
+            return next((e for e in self._persons if e["person_id"] == pid), None)
+        return self._persons[row] if 0 <= row < len(self._persons) else None
+
     @safe
     def refresh(self) -> None:
         self._reload_branches()
-        selected = None
-        row = self.table.currentRow()
-        if 0 <= row < len(self._persons):
-            selected = self._persons[row]["person_id"]
+        cur = self._selected_person()
+        selected = cur["person_id"] if cur is not None else None
         self._persons = vo.person_statistics(**self._args())["persons"]
         self.table.blockSignals(True)
-        self.table.setRowCount(len(self._persons))
-        for i, e in enumerate(self._persons):
-            hours = "—" if not e["count"] else ("غير مسجل" if not e["hours_known"] else num_text(e["hours"]))
-            miles = "—" if not e["count"] else ("غير مسجل" if not e["miles_known"] else num_text(e["miles"]))
-            notes = "، ".join(x for x in (f"{e['missing_hours']} طلعة بلا ساعات" if e["missing_hours"] else "",
-                                           f"{e['missing_miles']} طلعة بلا مسافة" if e["missing_miles"] else "",
-                                           "" if e["is_active"] else "معطّل") if x)
-            for j, text in enumerate((str(i + 1), e["label"], textutil.CREW_CATEGORIES.get(e["crew_category"], ""), e["branch"], str(e["count"]), hours, miles, notes)):
-                item = QTableWidgetItem(text)
-                if text == "غير مسجل" or (j == 7 and notes):
-                    item.setForeground(QColor("#c62828" if text == "غير مسجل" else "#d97706"))
-                self.table.setItem(i, j, item)
+        with self._table_ctrl.populating():
+            self.table.setRowCount(len(self._persons))
+            for i, e in enumerate(self._persons):
+                hours = "—" if not e["count"] else ("غير مسجل" if not e["hours_known"] else num_text(e["hours"]))
+                miles = "—" if not e["count"] else ("غير مسجل" if not e["miles_known"] else num_text(e["miles"]))
+                notes = "، ".join(x for x in (f"{e['missing_hours']} طلعة بلا ساعات" if e["missing_hours"] else "",
+                                               f"{e['missing_miles']} طلعة بلا مسافة" if e["missing_miles"] else "",
+                                               "" if e["is_active"] else "معطّل") if x)
+                cat = textutil.CREW_CATEGORIES.get(e["crew_category"], "")
+                cells = [
+                    (str(i + 1), ui_table.sort_key_num(i + 1)),
+                    (e["label"], ui_table.sort_key_text(e["label"])),
+                    (cat, ui_table.sort_key_text(cat)),
+                    (e["branch"], ui_table.sort_key_text(e["branch"])),
+                    (str(e["count"]), ui_table.sort_key_num(e["count"])),
+                    (hours, ui_table.sort_key_num(e["hours"] if (e["count"] and e["hours_known"]) else -1)),
+                    (miles, ui_table.sort_key_num(e["miles"] if (e["count"] and e["miles_known"]) else -1)),
+                    (notes, ui_table.sort_key_text(notes)),
+                ]
+                for j, (text, sk) in enumerate(cells):
+                    item = ui_table.make_item(text, sk, user_data=e["person_id"] if j == 0 else None)
+                    if text == "غير مسجل" or (j == 7 and notes):
+                        item.setForeground(QColor("#c62828" if text == "غير مسجل" else "#d97706"))
+                    self.table.setItem(i, j, item)
         self.table.blockSignals(False)
-        index = next((i for i, e in enumerate(self._persons) if e["person_id"] == selected), -1)
-        if index >= 0:
-            self.table.selectRow(index)
+        if selected is not None:
+            for r in range(self.table.rowCount()):
+                it = self.table.item(r, 0)
+                if it is not None and it.data(Qt.ItemDataRole.UserRole) == selected:
+                    self.table.selectRow(r)
+                    break
         self._show_details()
 
     def _show_details(self) -> None:
@@ -1206,11 +1249,10 @@ class PersonStatsPanel(QWidget):
             w = self.detail_box.takeAt(0).widget()
             if w:
                 w.hide(); w.setParent(None); w.deleteLater()
-        row = self.table.currentRow()
-        if not 0 <= row < len(self._persons):
+        e = self._selected_person()
+        if e is None:
             self.detail_title.setText("اختر فردًا لعرض تفاصيل طلعاته")
             return
-        e = self._persons[row]
         self.detail_title.setText(f"طلعات {e['name']} ({e['count']}) — اضغط مرتين على الطلعة لفتح تفاصيلها")
         table = voyages_table(e["voyages"])
         table.itemDoubleClicked.connect(lambda it, t=table: self._open_voyage(t, it))
