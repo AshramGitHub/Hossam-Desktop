@@ -6,11 +6,11 @@ from datetime import datetime
 import math
 
 from PySide6.QtCore import QDate, QPointF, QRectF, QTime, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QProgressBar, QScrollArea,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QTimeEdit, QVBoxLayout, QWidget, QFileDialog,
-                               QGridLayout)
+from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF, QRadialGradient
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGraphicsDropShadowEffect,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit,
+                               QProgressBar, QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTimeEdit, QVBoxLayout, QWidget,
+                               QFileDialog, QGridLayout)
 
 from . import clock, crew_report, security, services as sv, textutil, voyages as vo
 from .ui import (REFRESH_TIP, DateRangeFilter, FilterBar, LookupPicker, SegmentBar, SelectRecordDialog, ask, fmt, fmt_dt, info, make_button,
@@ -814,7 +814,7 @@ def _nice_ceiling(value: float, unit: str) -> float:
 
 
 class _GaugeDial(QWidget):
-    """مقياس دائري على شكل عداد السيارة (قوس 240° + تدريجات + سهم مؤشر + قراءة رقمية واضحة) بألوان فاتحة متناسقة مع الشاشة."""
+    """مقياس دائري احترافي على طراز عدّادات الملاحة البحرية: إطار معدني ناعم، وجه دائري متدرّج، قوس لوني متدرّج، تدريجات دقيقة، إبرة بظل، وشاشة رقمية."""
 
     def __init__(self, value_text: str, unit: str, color: str):
         super().__init__()
@@ -823,119 +823,171 @@ class _GaugeDial(QWidget):
         self._unit = unit
         self._color = QColor(color)
         self._max = _nice_ceiling(self._value, unit)
-        self.setMinimumSize(170, 140)
-        self.setFixedHeight(144)
+        self.setMinimumSize(195, 168)
+        self.setFixedHeight(172)
 
     def paintEvent(self, _event) -> None:       # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        size = min(w - 20, h - 10)
-        cx, cy = w / 2.0, h * 0.62
-        radius = size * 0.48
-        arc_rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
+        size = min(w - 28, h - 20)
+        cx, cy = w / 2.0, h * 0.51
+        radius = size * 0.43
 
-        # زاوية البداية 210° (أسفل اليسار) وتمتد 240° مع عقارب الساعة حتى -30° (أسفل اليمين)
-        start_deg = 210.0
-        span_deg = 240.0
+        # 1) الإطار الخارجي المعدني الناعم والوجه الدائري المتدرّج
+        outer_r = radius + 8.5
+        bezel_grad = QLinearGradient(cx, cy - outer_r, cx, cy + outer_r)
+        bezel_grad.setColorAt(0.0, QColor("#f8fafc"))
+        bezel_grad.setColorAt(0.5, QColor("#e2e8f0"))
+        bezel_grad.setColorAt(1.0, QColor("#cbd5e1"))
+        p.setPen(QPen(QColor("#cbd5e1"), 1.0))
+        p.setBrush(QBrush(bezel_grad))
+        p.drawEllipse(QPointF(cx, cy), outer_r, outer_r)
+
+        face_r = radius + 4.5
+        face_grad = QRadialGradient(cx, cy - face_r * 0.25, face_r * 1.35)
+        face_grad.setColorAt(0.0, QColor("#ffffff"))
+        face_grad.setColorAt(0.75, QColor("#f8fafc"))
+        face_grad.setColorAt(1.0, QColor("#eef2f6"))
+        p.setPen(QPen(QColor("#e2e8f0"), 1.0))
+        p.setBrush(QBrush(face_grad))
+        p.drawEllipse(QPointF(cx, cy), face_r, face_r)
+
+        arc_rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
+        start_deg = 208.0
+        span_deg = 236.0
         ratio = min(1.0, self._value / self._max) if self._max > 0 else 0.0
 
-        # خلفية القوس الفاتحة
-        track_pen = QPen(QColor("#e2e8f0"), 11.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        # 2) مسار القوس الخلفي
+        track_pen = QPen(QColor("#e2e8f0"), 9.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         p.setPen(track_pen)
         p.drawArc(arc_rect, int(start_deg * 16), int(-span_deg * 16))
 
-        # القوس الملوّن حسب القيمة الفعلية
+        # 3) القوس الملوّن بتدرّج لوني وهالة خفيفة
         if ratio > 0.002:
-            val_pen = QPen(self._color, 11.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            p.setPen(val_pen)
+            glow_col = QColor(self._color)
+            glow_col.setAlpha(36)
+            p.setPen(QPen(glow_col, 15.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(arc_rect, int(start_deg * 16), int(-span_deg * ratio * 16))
 
-        # شرطات التدريج حول القوس
-        steps = 20
+            arc_grad = QLinearGradient(cx - radius, cy + radius * 0.5, cx + radius, cy - radius * 0.5)
+            arc_grad.setColorAt(0.0, self._color.lighter(128))
+            arc_grad.setColorAt(0.6, self._color)
+            arc_grad.setColorAt(1.0, self._color.darker(112))
+            p.setPen(QPen(QBrush(arc_grad), 9.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(arc_rect, int(start_deg * 16), int(-span_deg * ratio * 16))
+
+        # 4) تدريجات المقياس (32 شرطة: رئيسية ومتوسطة ودقيقة)
+        steps = 32
         for i in range(steps + 1):
             ang = math.radians(start_deg - (span_deg * i / steps))
-            major = (i % 5 == 0)
-            r_out = radius - 9.0
-            r_in = r_out - (8.0 if major else 4.5)
-            p.setPen(QPen(QColor("#64748b" if major else "#cbd5e1"), 1.8 if major else 1.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            major = (i % 8 == 0)
+            mid = (i % 4 == 0) and not major
+            r_out = radius - 8.0
+            r_in = r_out - (7.5 if major else (5.0 if mid else 3.2))
+            col = QColor("#334155") if major else (QColor("#94a3b8") if mid else QColor("#cbd5e1"))
+            width = 1.8 if major else (1.2 if mid else 0.9)
+            p.setPen(QPen(col, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(cx + r_in * math.cos(ang), cy - r_in * math.sin(ang)),
                        QPointF(cx + r_out * math.cos(ang), cy - r_out * math.sin(ang)))
 
-        # علامتا البداية (0) والنهاية (الحد الأقصى للمقياس)
+        # 5) أرقام المقياس (0 / النصف / الحد الأقصى)
         scale_font = QFont(self.font())
-        scale_font.setPointSize(8)
+        scale_font.setPixelSize(9)
+        scale_font.setBold(True)
         p.setFont(scale_font)
-        p.setPen(QColor("#94a3b8"))
-        for label, frac in (("0", 0.0), (counter_text(self._max), 1.0)):
+        p.setPen(QColor("#64748b"))
+        mid_val = self._max / 2.0
+        mid_lbl = str(int(mid_val)) if float(mid_val).is_integer() else f"{mid_val:.1f}"
+        for label, frac in (("0", 0.0), (mid_lbl, 0.5), (counter_text(self._max), 1.0)):
             ang = math.radians(start_deg - span_deg * frac)
-            lx = cx + (radius - 23.0) * math.cos(ang)
-            ly = cy - (radius - 23.0) * math.sin(ang)
-            p.drawText(QRectF(lx - 24, ly - 9, 48, 18), Qt.AlignmentFlag.AlignCenter, label)
+            lx = cx + (radius - 20.0) * math.cos(ang)
+            ly = cy - (radius - 20.0) * math.sin(ang)
+            p.drawText(QRectF(lx - 22, ly - 8, 44, 16), Qt.AlignmentFlag.AlignCenter, label)
 
-        # سهم المؤشر (مثل عداد السيارة)
+        # 6) إبرة المؤشر الاحترافية بظل ناعم
         needle_ang = math.radians(start_deg - span_deg * ratio)
-        tip_r = radius - 14.0
-        base_r = 9.0
-        half_w = 3.2
+        tip_r = radius - 13.0
+        base_r = 9.5
+        half_w = 3.0
         perp = needle_ang + math.pi / 2.0
         tip = QPointF(cx + tip_r * math.cos(needle_ang), cy - tip_r * math.sin(needle_ang))
         tail = QPointF(cx - base_r * math.cos(needle_ang), cy + base_r * math.sin(needle_ang))
         left = QPointF(cx + half_w * math.cos(perp), cy - half_w * math.sin(perp))
         right = QPointF(cx - half_w * math.cos(perp), cy + half_w * math.sin(perp))
+
+        # ظل الإبرة
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(QColor("#14284b")))
+        p.setBrush(QBrush(QColor(15, 23, 42, 34)))
+        shadow_poly = QPolygonF([QPointF(pt.x() + 1.5, pt.y() + 2.0) for pt in (tip, left, tail, right)])
+        p.drawPolygon(shadow_poly)
+
+        # جسم الإبرة
+        p.setBrush(QBrush(QColor("#0f172a")))
         p.drawPolygon(QPolygonF([tip, left, tail, right]))
 
-        # محور السهم المركزي
-        p.setBrush(QBrush(QColor("#14284b")))
-        p.drawEllipse(QPointF(cx, cy), 6.5, 6.5)
+        # محور مركزي ثلاثي الطبقات
+        p.setBrush(QBrush(QColor("#0f172a")))
+        p.drawEllipse(QPointF(cx, cy), 6.8, 6.8)
+        p.setBrush(QBrush(QColor("#e2e8f0")))
+        p.drawEllipse(QPointF(cx, cy), 4.3, 4.3)
         p.setBrush(QBrush(self._color))
-        p.drawEllipse(QPointF(cx, cy), 3.0, 3.0)
+        p.drawEllipse(QPointF(cx, cy), 2.6, 2.6)
 
-        # القراءة الرقمية الدقيقة + الوحدة أسفل المحور
+        # 7) شاشة القراءة الرقمية (Digital Readout Pill) أسفل المحور
+        pill_w, pill_h = 62.0, 23.0
+        pill_rect = QRectF(cx - pill_w / 2.0, cy + 16.0, pill_w, pill_h)
+        p.setPen(QPen(QColor("#cbd5e1"), 1.0))
+        p.setBrush(QBrush(QColor("#ffffff")))
+        p.drawRoundedRect(pill_rect, 7.0, 7.0)
+
         val_font = QFont(self.font())
-        val_font.setPixelSize(20)
+        val_font.setPixelSize(16)
         val_font.setBold(True)
         p.setFont(val_font)
         p.setPen(QColor("#0f172a"))
-        p.drawText(QRectF(cx - 75, cy + 12, 150, 26), Qt.AlignmentFlag.AlignCenter, self._value_text)
+        p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, self._value_text)
+
         if self._unit:
             unit_font = QFont(self.font())
-            unit_font.setPixelSize(11)
+            unit_font.setPixelSize(10)
             unit_font.setBold(True)
             p.setFont(unit_font)
             p.setPen(self._color)
-            p.drawText(QRectF(cx - 75, cy + 36, 150, 18), Qt.AlignmentFlag.AlignCenter, self._unit)
+            p.drawText(QRectF(cx - 60, cy + 41.0, 120, 16), Qt.AlignmentFlag.AlignCenter, self._unit)
 
 
 class OdometerCard(QFrame):
-    """عدّاد إحصائي بشكل عدّاد السيارة (مقياس دائري بسهم وقراءة رقمية) بألوان فاتحة متناسقة مع واجهة البرنامج."""
+    """عدّاد إحصائي احترافي بشكل عدّاد الملاحة (مقياس دائري بإطار معدني ناعم وقراءة رقمية) بألوان فاتحة متناسقة مع واجهة البرنامج."""
 
     def __init__(self, key: str, title: str, value: str, unit: str, color: str):
         super().__init__()
         self.key, self.value_text = key, value
         self.setObjectName("odometer")
         self.setStyleSheet(
-            f"QFrame#odometer {{ background: #ffffff; border: 1px solid #e2e8f0; border-top: 4px solid {color}; border-radius: 14px; }}"
+            f"QFrame#odometer {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #ffffff, stop:1 #f8fafc); "
+            f"border: 1px solid #dbe3ee; border-top: 4px solid {color}; border-radius: 16px; }}"
         )
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(18); shadow.setOffset(0, 4); shadow.setColor(QColor(15, 23, 42, 24))
+        self.setGraphicsEffect(shadow)
         self.setToolTip(f"{title}: {value} {unit}".strip())
         self.dial = _GaugeDial(value, unit, color)
         name = QLabel(title); name.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        name.setStyleSheet("color: #1e293b; font-size: 13px; font-weight: bold; background: transparent; border: none;")
-        lay = QVBoxLayout(self); lay.setContentsMargins(10, 8, 10, 10); lay.setSpacing(2)
+        name.setStyleSheet("color: #0f172a; font-size: 13px; font-weight: bold; background: transparent; border: none; padding-top: 2px;")
+        lay = QVBoxLayout(self); lay.setContentsMargins(12, 10, 12, 12); lay.setSpacing(4)
         lay.addWidget(self.dial); lay.addWidget(name)
 
 
 class VoyageStatsPanel(QWidget):
-    """إحصائيات السفينة: عدّادات (ساعات/أميال/عدد الطلعات) للنتائج المفلترة في أعلى الصفحة فقط (لا فترة ثانية هنا)، ثم التوزيع حسب البند وجدول الطلعات."""
+    """إحصائيات السفينة: عدّادات (عدد الطلعات / الأميال / ساعات الإبحار) للنتائج المفلترة في أعلى الصفحة فقط (لا فترة ثانية هنا)، ثم التوزيع حسب البند وجدول الطلعات."""
     ids_provider = None           # دالة ترجع معرّفات الطلعات المفلترة في الصفحة (None = بلا تقييد)
 
     def __init__(self):
         super().__init__()
         from .ui_dashboard import BarList, IndicatorCard          # استيراد متأخر (ui_dashboard يعتمد على ui)
         self._BarList, self._Card = BarList, IndicatorCard
-        self.body = QVBoxLayout(); self.body.setSpacing(8)
+        self.body = QVBoxLayout(); self.body.setContentsMargins(4, 8, 4, 8); self.body.setSpacing(10)
         inner = QWidget(); inner.setLayout(self.body)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame); scroll.setWidget(inner)
         bar = QHBoxLayout()
@@ -963,10 +1015,11 @@ class VoyageStatsPanel(QWidget):
         self._clear()
         lab = QLabel("إحصائيات النتائج المفلترة (حسب الفلاتر أعلى الصفحة)"); lab.setObjectName("sectionTitle")
         self.body.addWidget(lab)
-        counters = QHBoxLayout(); counters.setSpacing(12)
-        for key, title, value, unit, color in (("voyage_hours", "إجمالي ساعات الإبحار", counter_text(per["hours"]), "ساعة", "#0d9488"),
+        counters = QHBoxLayout(); counters.setContentsMargins(2, 4, 2, 4); counters.setSpacing(14)
+        # الترتيب (RTL من اليمين لليسار): عدد الطلعات يمينًا، الأميال في المنتصف، ساعات الإبحار يسارًا
+        for key, title, value, unit, color in (("voyage_total", "عدد طلعات الإبحار", counter_text(per["count"]), "طلعة", "#2563eb"),
                                                ("voyage_miles", "إجمالي أميال الإبحار", counter_text(per["miles"]), "ميل بحري", "#4f46e5"),
-                                               ("voyage_total", "عدد طلعات الإبحار", counter_text(per["count"]), "طلعة", "#2563eb")):
+                                               ("voyage_hours", "إجمالي ساعات الإبحار", counter_text(per["hours"]), "ساعة", "#0d9488")):
             counters.addWidget(OdometerCard(key, title, value, unit, color), 1)
         holder = QWidget(); holder.setLayout(counters); self.body.addWidget(holder)
         by = per["by_state"]
