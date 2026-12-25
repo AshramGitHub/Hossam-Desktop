@@ -20,7 +20,6 @@ from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from pathlib import Path
 
-import pandas as pd
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.orm import selectinload
 
@@ -2323,6 +2322,7 @@ def _attachments_index(db: Path, tmp: Path) -> tuple[Path, Path]:
     finally:
         conn.close()
     rows = [(*r[:6], astore.display_for(r[7] or "link", r[8] or "", r[6]), r[7]) for r in rows]
+    import pandas as pd
     df = pd.DataFrame(rows, columns=["الوحدة", "النوع", "الرقم", "التاريخ", "العنوان", "اسم المرفق", "المسار / الرابط", "نوع المرفق"])
     df["نوع المرفق"] = df["نوع المرفق"].map({"link": "رابط/مسار", "file": "ملف منسوخ داخل البرنامج"}).fillna("")
     safe_df = df.copy()

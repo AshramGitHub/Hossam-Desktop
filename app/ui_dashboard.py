@@ -632,7 +632,7 @@ class PendingPage(QWidget):
                                     ("visits", "🏢  زيارات تحتاج تقريرًا / متابعة"),
                                     ("voyages", "⚓  طلعات إبحار تحتاج متابعة"),
                                     ("done", "✅  مهام أنجزت")], "all")
-        self.segments.changed.connect(self._reset)
+        self.segments.changed.connect(self._on_segment_changed)
         self.toggle = make_button("🔎  فلاتر", self._toggle_panel, "gray"); self.toggle.setCheckable(True)
         refresh_btn = make_button("تحديث", self._reset, "gray"); refresh_btn.setToolTip(REFRESH_TIP)
         self.btn_export = make_button("تصدير Excel", self.export, "gray")
@@ -668,12 +668,26 @@ class PendingPage(QWidget):
         layout.addWidget(self.dist_view, 1)
         self.items: list[dict] = []
         self.done_items: list[dict] = []
-        from .ui_visits import VisitsPage                   # بطاقات الزيارات نفسها (استيراد متأخر)
-        self.visit_helper = VisitsPage(); self.visit_helper.setParent(self); self.visit_helper.hide()
-        self.visit_helper.changed.connect(self.refresh)
-        from .ui_voyages import VoyagesPage as _VoyagesPage          # بطاقات الطلعات نفسها (استيراد متأخر)
-        self.voyage_helper = _VoyagesPage(); self.voyage_helper.setParent(self); self.voyage_helper.hide()
-        self.voyage_helper.changed.connect(self.refresh)
+        self._cache: dict | None = None                                 # تخزين آخر تحميل لتبديل التبويبات فوريًا بدون إعادة استعلام القاعدة
+        self._dist_dirty = True
+        self._visit_helper = None
+        self._voyage_helper = None
+
+    @property
+    def visit_helper(self):
+        if self._visit_helper is None:
+            from .ui_visits import VisitsPage
+            self._visit_helper = VisitsPage(); self._visit_helper.setParent(self); self._visit_helper.hide()
+            self._visit_helper.changed.connect(self.refresh)
+        return self._visit_helper
+
+    @property
+    def voyage_helper(self):
+        if self._voyage_helper is None:
+            from .ui_voyages import VoyagesPage as _VoyagesPage
+            self._voyage_helper = _VoyagesPage(); self._voyage_helper.setParent(self); self._voyage_helper.hide()
+            self._voyage_helper.changed.connect(self.refresh)
+        return self._voyage_helper
 
     def _toggle_panel(self) -> None:
         self.panel_card.setVisible(self.toggle.isChecked())
@@ -681,6 +695,15 @@ class PendingPage(QWidget):
     def _reset(self) -> None:
         self.limit = self.PAGE
         self.refresh()
+
+    @safe
+    def _on_segment_changed(self, _seg: str = "") -> None:
+        """التبديل بين تبويبات مركز المتابعة فوريًا من البيانات المحمّلة دون إعادة استعلام القاعدة بالكامل."""
+        self.limit = self.PAGE
+        if self._cache is None:
+            self.refresh()
+            return
+        self._render_current()
 
     @staticmethod
     def _bucket(it: dict) -> str:
@@ -714,7 +737,8 @@ class PendingPage(QWidget):
         from . import voyages as vo
         scoped_visits = vs.in_view_scope(vs.list_visits(), honor_view_as=True)
         needs = sorted((v for v in scoped_visits if v["state"]["key"] == vs.NEEDS_REPORT), key=lambda v: v["end_date"])
-        voy_rows = sorted((d for d in vo.in_view_scope(vo.list_voyages(with_links=seg in ("all", "voyages")), honor_view_as=True) if vo.needs_followup(d)),
+        need_links = seg in ("all", "voyages")
+        voy_rows = sorted((d for d in vo.in_view_scope(vo.list_voyages(with_links=need_links), honor_view_as=True) if vo.needs_followup(d)),
                           key=lambda d: (d["state"]["key"] != vo.NEEDS_COMPLETION,
                                          d["end_at"] if d["state"]["key"] == vo.NEEDS_COMPLETION else d["start_at"]))
         # قسم موحّد للزيارات: ما انتهى بلا تقرير (الأحمر أولًا، الأقدم انتهاءً) ثم الجارية/اليوم/القادمة القريبة؛ كل زيارة مرة واحدة وبحالتها الأصلية على بطاقتها
@@ -734,60 +758,85 @@ class PendingPage(QWidget):
         extras = dataclasses.replace(self.panel.filters(), scoped=False) == reports.Filters()          # نطاق العرض ليس فلترًا يختاره المستخدم
         counts["all"] = n_records + (len(needs) + len(voy_rows) + len(dist_rows) if extras else 0)
         self.segments.set_counts(counts)
+        self._cache = {"needs": needs, "follow_visits": follow_visits, "voy_rows": voy_rows,
+                       "voy_has_links": need_links, "dist_rows": dist_rows, "extras": extras}
+        self._dist_dirty = True
+        self._render_current()
+
+    def _render_current(self) -> None:
+        """يرسم التبويب الحالي من البيانات المخزّنة في الذاكرة (بدون إعادة استعلام قاعدة البيانات)."""
+        cache = self._cache or {"needs": [], "follow_visits": [], "voy_rows": [], "voy_has_links": False, "dist_rows": [], "extras": True}
+        seg = self.segments.value()
+        needs, follow_visits, voy_rows, dist_rows, extras = (
+            cache["needs"], cache["follow_visits"], cache["voy_rows"], cache["dist_rows"], cache["extras"]
+        )
+        if seg in ("all", "voyages") and not cache.get("voy_has_links") and voy_rows:
+            from . import voyages as vo
+            voy_rows = sorted((d for d in vo.in_view_scope(vo.list_voyages(with_links=True), honor_view_as=True) if vo.needs_followup(d)),
+                              key=lambda d: (d["state"]["key"] != vo.NEEDS_COMPLETION,
+                                             d["end_at"] if d["state"]["key"] == vo.NEEDS_COMPLETION else d["start_at"]))
+            cache["voy_rows"] = voy_rows
+            cache["voy_has_links"] = True
         is_dist = seg == "dist"
         for w in (self.summary, self.scroll):
             w.setVisible(not is_dist)
         self.panel_card.setVisible(self.toggle.isChecked() and not is_dist)
         self.dist_view.setVisible(is_dist)
         if is_dist:
-            self.dist_view.refresh()
+            if self._dist_dirty:
+                self.dist_view.refresh()
+                self._dist_dirty = False
             return
-        if seg == "visits":
-            self._show_visits(follow_visits)
-            return
-        if seg == "voyages":
-            self._show_voyages(voy_rows)
-            return
-        if seg == "done":
-            self._show_done()
-            return
-        shown = [i for i in self.items if seg == "all" or self._bucket(i) == seg]
-        groups: dict[tuple, dict] = {}
-        for it in shown:
-            g = groups.setdefault((it["kind"], it["record_id"]), {"first": it, "items": []})
-            g["items"].append(it)
-        ordered = sorted(groups.values(), key=lambda g: -max(self._age(i) for i in g["items"]))
-        show_extras = seg == "all" and extras
-        self._clear()
-        n_items = len(shown)
-        parts = [f"{len(ordered)} سجل — {n_items} بند معلّق"] if ordered else []
-        if show_extras:
-            parts += ([f"{len(needs)} زيارة تحتاج تقريرًا"] * bool(needs) + [f"{len(voy_rows)} طلعة تحتاج متابعة"] * bool(voy_rows)
-                      + [f"{len(dist_rows)} سجل توزيع إلكتروني يحتاج تأكيد اطلاع"] * bool(dist_rows))
-        self.summary.setText(" — ".join(parts))
-        if not ordered and not (show_extras and (needs or voy_rows or dist_rows)):
-            empty = QLabel("👍  لا توجد بنود معلّقة تطابق اختيارك."); empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet("font-size: 18px; color: #64748b; padding: 60px;")
-            self.body.addWidget(empty)
-        if ordered and show_extras and (needs or voy_rows or dist_rows):
-            self.body.addWidget(self._section_label(f"📨 المكاتبات والإشارات ({len(ordered)})"))
-        for g in ordered[:self.limit]:
-            self.body.addWidget(self._card(g))
-        if show_extras and needs:
-            self.body.addWidget(self._section_label(f"🏢 الزيارات التي تحتاج تقريرًا ({len(needs)})"))
-            for v in needs[:self.limit]:
-                self.body.addWidget(self._tagged("زيارة", "#6d28d9", self.visit_helper._card(v)))
-        if show_extras and voy_rows:
-            self.body.addWidget(self._section_label(f"⚓ طلعات الإبحار التي تحتاج متابعة ({len(voy_rows)})"))
-            for d in voy_rows[:self.limit]:
-                self.body.addWidget(self._tagged("طلعة إبحار", "#0f766e", self.voyage_helper.card(d)))
-        if show_extras and dist_rows:
-            self.body.addWidget(self._section_label(f"📬 التوزيعات الإلكترونية التي تحتاج تأكيد اطلاع ({len(dist_rows)})"))
-            for r in dist_rows[:self.limit]:
-                self.body.addWidget(self._tagged("توزيعة إلكترونية", "#0369a1", self._dist_card(r)))
-        if len(ordered) > self.limit:
-            self.body.addWidget(make_button(f"عرض المزيد ({len(ordered) - self.limit})", self._more, "gray"))
-        self.body.addStretch(1)
+        self.scroll.setUpdatesEnabled(False)
+        try:
+            if seg == "visits":
+                self._show_visits(follow_visits)
+                return
+            if seg == "voyages":
+                self._show_voyages(voy_rows)
+                return
+            if seg == "done":
+                self._show_done()
+                return
+            shown = [i for i in self.items if seg == "all" or self._bucket(i) == seg]
+            groups: dict[tuple, dict] = {}
+            for it in shown:
+                g = groups.setdefault((it["kind"], it["record_id"]), {"first": it, "items": []})
+                g["items"].append(it)
+            ordered = sorted(groups.values(), key=lambda g: -max(self._age(i) for i in g["items"]))
+            show_extras = seg == "all" and extras
+            self._clear()
+            n_items = len(shown)
+            parts = [f"{len(ordered)} سجل — {n_items} بند معلّق"] if ordered else []
+            if show_extras:
+                parts += ([f"{len(needs)} زيارة تحتاج تقريرًا"] * bool(needs) + [f"{len(voy_rows)} طلعة تحتاج متابعة"] * bool(voy_rows)
+                          + [f"{len(dist_rows)} سجل توزيع إلكتروني يحتاج تأكيد اطلاع"] * bool(dist_rows))
+            self.summary.setText(" — ".join(parts))
+            if not ordered and not (show_extras and (needs or voy_rows or dist_rows)):
+                empty = QLabel("👍  لا توجد بنود معلّقة تطابق اختيارك."); empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                empty.setStyleSheet("font-size: 18px; color: #64748b; padding: 60px;")
+                self.body.addWidget(empty)
+            if ordered and show_extras and (needs or voy_rows or dist_rows):
+                self.body.addWidget(self._section_label(f"📨 المكاتبات والإشارات ({len(ordered)})"))
+            for g in ordered[:self.limit]:
+                self.body.addWidget(self._card(g))
+            if show_extras and needs:
+                self.body.addWidget(self._section_label(f"🏢 الزيارات التي تحتاج تقريرًا ({len(needs)})"))
+                for v in needs[:self.limit]:
+                    self.body.addWidget(self._tagged("زيارة", "#6d28d9", self.visit_helper._card(v)))
+            if show_extras and voy_rows:
+                self.body.addWidget(self._section_label(f"⚓ طلعات الإبحار التي تحتاج متابعة ({len(voy_rows)})"))
+                for d in voy_rows[:self.limit]:
+                    self.body.addWidget(self._tagged("طلعة إبحار", "#0f766e", self.voyage_helper.card(d)))
+            if show_extras and dist_rows:
+                self.body.addWidget(self._section_label(f"📬 التوزيعات الإلكترونية التي تحتاج تأكيد اطلاع ({len(dist_rows)})"))
+                for r in dist_rows[:self.limit]:
+                    self.body.addWidget(self._tagged("توزيعة إلكترونية", "#0369a1", self._dist_card(r)))
+            if len(ordered) > self.limit:
+                self.body.addWidget(make_button(f"عرض المزيد ({len(ordered) - self.limit})", self._more, "gray"))
+            self.body.addStretch(1)
+        finally:
+            self.scroll.setUpdatesEnabled(True)
 
     def _dist_card(self, r: dict) -> QFrame:
         """بطاقة سجل له مستلمون لم يؤكدوا الاطلاع: بنفس نمط بطاقة صفحة «التوزيعات الإلكترونية» (المكوّنات المشتركة في ui_distribution)."""

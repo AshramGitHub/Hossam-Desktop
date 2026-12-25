@@ -4178,7 +4178,10 @@ class MainWindow(QMainWindow):
         self.bell.setToolTip("المكاتبات والإشارات الجديدة والردود التي تمت")
         from .ui_scope import ScopeToggle, follow_scope
         self.scope = ScopeToggle()                       # زر نطاق العرض الوحيد: ظاهر في كل الشاشات وتتبعه كل الصفحات (follow_scope)
-        follow_scope(self, lambda _m: self._update_badges())
+        self._badge_generate = True
+        self._badge_timer = QTimer(self); self._badge_timer.setSingleShot(True); self._badge_timer.setInterval(120)
+        self._badge_timer.timeout.connect(self._run_scheduled_badges)
+        follow_scope(self, lambda _m: self._schedule_badges(generate=False))
         self.bell.setFixedHeight(32); self.bell.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         row1 = QHBoxLayout(); row1.setSpacing(6)
         row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.bell)
@@ -4273,7 +4276,7 @@ class MainWindow(QMainWindow):
         if security.can("backup"):
             QTimer.singleShot(500, self, self._run_startup_backups)
         self._update_backup_note()
-        self._update_badges()
+        QTimer.singleShot(120, self, self._update_badges)
         if sv.storage_info()["network"]:
             QTimer.singleShot(800, self, lambda: info(self, "ملاحظة: مجلد البيانات على مسار شبكة، فتم تفعيل «الوضع الآمن للمشاركة» "
                                                             "(قفل بالدور بين الأجهزة) ليعمل أكثر من جهاز بأمان، لكنه أبطأ قليلًا.\n"
@@ -4341,16 +4344,27 @@ class MainWindow(QMainWindow):
         else:
             self.backup_note.setVisible(False)
 
-    def _update_badges(self) -> None:
+    def _schedule_badges(self, generate: bool = False) -> None:
+        if generate:
+            self._badge_generate = True
+        self._badge_timer.start()
+
+    def _run_scheduled_badges(self) -> None:
+        gen = self._badge_generate
+        self._badge_generate = False
+        self._update_badges(generate=gen)
+
+    def _update_badges(self, generate: bool = True) -> None:
         """أعداد «الجديد» (لم يشاهده القائد) بجانب المكاتبات والإشارات، وعدد الإشعارات غير المقروءة بجانب الجرس."""
-        try:
-            from . import visits
-            from . import voyages
-            with perf.measure("توليد تنبيهات الزيارات والطلعات"):
-                visits.generate_notices()              # تنبيهات الزيارات (اقتراب الموعد / حلوله / بلا تقرير) باسم «النظام»
-                voyages.generate_notices()             # تنبيهات الطلعات (قريبة / تحتاج استكمال)
-        except Exception:
-            log.exception("تعذّر توليد تنبيهات الزيارات")
+        if generate:
+            try:
+                from . import visits
+                from . import voyages
+                with perf.measure("توليد تنبيهات الزيارات والطلعات"):
+                    visits.generate_notices()              # تنبيهات الزيارات (اقتراب الموعد / حلوله / بلا تقرير) باسم «النظام»
+                    voyages.generate_notices()             # تنبيهات الطلعات (قريبة / تحتاج استكمال)
+            except Exception:
+                log.exception("تعذّر توليد تنبيهات الزيارات")
         try:
             counts = {}
             if _tracks_unseen():

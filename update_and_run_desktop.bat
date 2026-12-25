@@ -88,14 +88,13 @@ if errorlevel 1 (
   )
   copy /y "requirements.txt" ".venv\requirements.installed.txt" >nul 2>&1
   echo ok> ".venv\ready.txt"
-)
-
-".venv\Scripts\python.exe" -c "import PySide6, sqlalchemy, app"
-if errorlevel 1 (
-  echo.
-  echo [ERROR] Startup check failed. See the Python error above.
-  pause
-  exit /b 1
+  ".venv\Scripts\python.exe" -c "import PySide6, sqlalchemy, app"
+  if errorlevel 1 (
+    echo.
+    echo [ERROR] Startup check failed. See the Python error above.
+    pause
+    exit /b 1
+  )
 )
 
 if "%HAD_WARN%"=="1" (

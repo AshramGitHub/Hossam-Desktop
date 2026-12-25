@@ -7,7 +7,16 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-import pandas as pd
+def __getattr__(name: str):
+    if name == "pd":
+        import pandas as _pd
+        globals()["pd"] = _pd
+        return _pd
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _pd():
+    return __getattr__("pd")
 from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
@@ -735,7 +744,7 @@ def _write(path: Path, sheets: dict[str, pd.DataFrame], hyperlinks: dict | None 
     """ملف Excel من اليمين لليسار، برأس مميز وأعمدة مناسبة، والتاريخ نصًا ثابتًا (لا يتأثر بإعدادات الجهاز)."""
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
-    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+    with _pd().ExcelWriter(path, engine="openpyxl") as writer:
         for name, df in sheets.items():
             safe_df = df.copy()
             for col in safe_df.columns:
@@ -889,7 +898,7 @@ def export_rows(rows: list, kind: str, wf: dict | None = None, filters: Filters 
                               "تاريخ الإسناد": _fmt_dt(t["assigned_at"]), "تاريخ الإنجاز": _fmt_dt(t["completed_at"]),
                               "اعتمده": t["completed_by"]})
     unseen = sum(1 for r in rows if not r.seen_by_co)
-    summary = pd.DataFrame([
+    summary = _pd().DataFrame([
         {"البند": "الوحدة", "القيمة": spec["many"]}, {"البند": "تاريخ التصدير", "القيمة": clock.now().strftime("%d/%m/%Y %H:%M")},
         {"البند": "المستخدم", "القيمة": me.username}, {"البند": "الفلاتر المطبّقة", "القيمة": _describe_filters(filters or Filters())},
         {"البند": "عدد السجلات", "القيمة": len(rows)}, {"البند": "الجديد (لم يشاهده القائد)", "القيمة": unseen},
@@ -897,10 +906,10 @@ def export_rows(rows: list, kind: str, wf: dict | None = None, filters: Filters 
         {"البند": "واردات تحتاج رد", "القيمة": sum(1 for r in rows if r.type == "وارد" and r.response_required)},
         {"البند": "تم الرد عليها", "القيمة": sum(1 for r in rows if r.type == "وارد" and r.response_required and wf[r.id].response.state == COMPLETED)},
         {"البند": "عدد المرفقات", "القيمة": len(atts)}])
-    sheets = {"ملخص": summary, spec["many"]: pd.DataFrame(main)}
+    sheets = {"ملخص": summary, spec["many"]: _pd().DataFrame(main)}
     for name, data in (("المرفقات", atts), ("المراسلات المرتبطة", pairs), ("التوزيعة", dist), ("مهام العرض والرد", tasks)):
         if data:
-            sheets[name] = pd.DataFrame(data)
+            sheets[name] = _pd().DataFrame(data)
     path = _unique_path("correspondence_export" if kind == "correspondence" else "signals_export")
     _write(path, sheets, hyperlinks={"المرفقات": ["الرابط / المسار"]})
     _audit_export(kind, len(rows), path)
@@ -911,7 +920,7 @@ def export_audit(rows: list, labels: dict, formatter) -> Path:
     """تصدير سجل الأحداث (المعروض بعد الفلاتر) إلى Excel."""
     require("view_audit")
     require("export")
-    df = pd.DataFrame([{"الوقت": a.timestamp.strftime("%d/%m/%Y %H:%M:%S"), "المستخدم": a.username or "—",
+    df = _pd().DataFrame([{"الوقت": a.timestamp.strftime("%d/%m/%Y %H:%M:%S"), "المستخدم": a.username or "—",
                         "الحدث": labels.get(a.action, a.action), "النوع": a.entity, "رقم السجل": a.entity_id or "",
                         "التفاصيل": formatter(a.details)} for a in rows])
     path = _unique_path("event_log")
@@ -924,7 +933,7 @@ def export_items(items: list[dict], title: str = "تقرير") -> Path:
     """تصدير قائمة (مركز المتابعة أو تفاصيل مؤشر في اللوحة)."""
     require("export")
     names = {"correspondence": "مكاتبة", "signal": "إشارة"}
-    df = pd.DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
+    df = _pd().DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
                         "العنوان": i["title"], "الجهة": i["party"], "القسم": i["department"], "البند": i["category"],
                         "المعروض عليه": i["target"], "الحالة": i["state_label"], "منذ": _fmt_dt(i["since"]),
                         "مدة الانتظار": i["overdue"]} for i in items])
@@ -938,7 +947,7 @@ def export_done_items(items: list[dict]) -> Path:
     """تصدير «مهام أنجزت» من مركز المتابعة."""
     require("export")
     names = {"correspondence": "مكاتبة", "signal": "إشارة"}
-    df = pd.DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
+    df = _pd().DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
                         "العنوان": i["title"], "الجهة": i["party"], "البند": i["category"], "المسؤول": i["target"],
                         "كيفية الإنجاز": i.get("how", ""), "تاريخ الإنجاز": _fmt_dt(i.get("completed_at")),
                         "بواسطة": i.get("completed_by", "")} for i in items])
@@ -953,6 +962,6 @@ def export_dashboard(dash: dict) -> Path:
     summary = [{"المجموعة": "سجلات" if v["group"] == "records" else "مهام عرض", "المؤشر": v["label"], "العدد": len(v["items"])}
                for v in dash["indicators"].values()]
     path = _unique_path("dashboard")
-    _write(path, {"ملخص اللوحة": pd.DataFrame(summary)})
+    _write(path, {"ملخص اللوحة": _pd().DataFrame(summary)})
     _audit_export("dashboard", len(summary), path)
     return path
