@@ -482,14 +482,23 @@ def search_records(f: Filters, kind: str = "correspondence", sort: str = "date_d
                             sum(1 for r in matched if r.id in approx))
 
 
-def _seen_predicate(R, kind: str):
-    """شرط «تم الاطلاع» في شريط الجديد / Seen / الكل:
-    - لحساب القائد (is_commander): يعتمد على R.seen_by_co (اطلاع القائد كما هو بلا تغيير).
-    - لباقي الحسابات: يعتمد على فتح هذا الحساب للمرفق (RecordOpen) بشكل مستقل لكل حساب."""
-    from . import security as sec, services as sv
+def _use_co_seen() -> bool:
+    """هل يعتمد شريط الجديد/Seen على اطلاع القائد (seen_by_co)؟
+    - نعم لحساب القائد دائمًا، ونعم عند فتح نطاق «عرض جميع البيانات».
+    - لا (اطلاع شخصي لكل حساب عبر RecordOpen) في نطاق «ما يخص حسابي فقط» لبقية الحسابات."""
+    from . import security as sec, services as sv, viewscope
     me = sec.current()
     if me is None or sv.is_current_commander():
+        return True
+    return viewscope.get_mode() == viewscope.ALL
+
+
+def _seen_predicate(R, kind: str):
+    """شرط «تم الاطلاع» في شريط الجديد / Seen / الكل."""
+    if _use_co_seen():
         return R.seen_by_co.is_(True)
+    from . import security as sec
+    me = sec.current()
     return exists(select(RecordOpen.id).where(
         RecordOpen.kind == kind, RecordOpen.record_id == R.id, RecordOpen.username == me.username))
 

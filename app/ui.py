@@ -696,7 +696,7 @@ class SeenBar(QWidget):
 
     @staticmethod
     def _current_options() -> list[tuple[str, str]]:
-        seen_label = "✔  Seen by CO" if sv.is_current_commander() else "✔  Seen"
+        seen_label = "✔  Seen by CO" if reports._use_co_seen() else "✔  Seen"
         return [("unseen", "🆕  الجديد"), ("seen", seen_label), ("all", "📚  الكل")]
 
     def __init__(self, default: str | None = None):
@@ -2614,7 +2614,7 @@ class ListPage(QWidget):
     # (المعرّف، العنوان، مفتاح الترتيب، العرض)
     COLUMNS = [("id", "#", "id", 40), ("type", "النوع", "type", 55), ("number", "رقم المكاتبة", "number", 100),
                ("date", "تاريخ المكاتبة", "date", 115), ("received", "تاريخ الاستلام", "received", 115),
-               ("title", "العنوان", "title", 200), ("seen", "الاطلاع بواسطة القائد", "seen", 155),
+               ("title", "العنوان", "title", 200), ("seen", "اطلاع القائد", "seen", 120),
                ("from", "الجهة الوارد منها", "from", 145), ("directed", "الجهة الوارد إليها", "directed", 150),
                ("to", "الجهة الصادر إليها", "to", 145),
                ("response", "الرد", "response", 175), ("responsible", "المسؤول عن الرد", "response", 210),
