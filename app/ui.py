@@ -349,9 +349,9 @@ def safe(fn):
     wanted = len(inspect.signature(fn).parameters) - 1   # عدد معاملات الدالة غير self (مثل row, col في cellClicked)
 
     @functools.wraps(fn)
-    def wrapper(self, *args):
+    def wrapper(self, *args, **kwargs):
         try:
-            return fn(self, *args[:wanted])   # إشارات Qt (مثل clicked) ترسل معاملات زائدة تُتجاهل
+            return fn(self, *args[:wanted], **kwargs)   # إشارات Qt (مثل clicked) ترسل معاملات زائدة تُتجاهل؛ والمعاملات المسماة (مثل force=True) تُمرَّر كما هي
         except PermissionDenied as e:
             QMessageBox.warning(self, "غير مسموح", str(e))
         except AppError as e:
