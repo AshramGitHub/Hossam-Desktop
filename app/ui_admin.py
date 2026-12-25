@@ -492,8 +492,10 @@ class UsersPage(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(36)
         self._table_ctrl = ui_table.configure_table(
             self.table, "users", {0: 130, 1: 180, 2: 100, 3: 180, 4: 90, 5: 145, 6: 90},
-            default_sort=(0, False), stretch_last=True,
+            default_sort=None, stretch_last=True,
         )
+        self._table_ctrl._sort_col = None
+        self.table.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         actions = QHBoxLayout()
         actions.addWidget(make_button("إضافة مستخدم", self.add_user, "success"))
         actions.addWidget(make_button("تعديل البيانات", self.edit_user))

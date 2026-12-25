@@ -3462,11 +3462,43 @@ class LookupEditDialog(QDialog):
                 "in_both": self.in_both.isChecked() if self.in_both else None}
 
 
+class _ReorderableTable(QTableWidget):
+    """جدول يدعم السحب والإفلات المباشر لإعادة ترتيب الصفوف بالماوس دون المساس بمحتوى الخلايا."""
+    row_moved = Signal(int, int)
+
+    def __init__(self, rows: int, cols: int, parent=None):
+        super().__init__(rows, cols, parent)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+        self.setDragDropOverwriteMode(False)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        if event.source() is not self:
+            event.ignore()
+            return
+        src_row = self.currentRow()
+        if src_row < 0:
+            event.ignore()
+            return
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        dst_row = self.indexAt(pos).row()
+        if dst_row < 0:
+            dst_row = self.rowCount() - 1
+        event.accept()
+        if dst_row != src_row:
+            self.row_moved.emit(src_row, dst_row)
+
+
 class LookupPanel(QWidget):
-    """إدارة قائمة (جهات / أفرع / أقسام / أشخاص): إضافة وتعديل وتعطيل بدل الحذف."""
+    """إدارة قائمة (جهات / أفرع / أقسام / أشخاص): إضافة وتعديل وتعطيل بدل الحذف، مع ترتيب سهل بالسحب والإفلات."""
     def __init__(self, kind: str, title: str):
         super().__init__()
         self.kind, self.title = kind, title
+        self.manual_order = kind in sv.MANUAL_ORDER_KINDS
         self.items: list = []
         self.search_box = QLineEdit(); self.search_box.setPlaceholderText(f"ابحث في {title}...")
         self.search_box.setMinimumHeight(36)
@@ -3479,8 +3511,9 @@ class LookupPanel(QWidget):
             for key, label in textutil.CREW_CATEGORIES.items():
                 self.category_filter.addItem(label, key)
             self.category_filter.currentIndexChanged.connect(lambda _i: self.refresh())
-        cols = (["الرتبة / الاسم", "الحالة", "التصنيف", "الفرع", "القسم", "الأعمال الإضافية"] if kind in sv.PERSON_KINDS else ["الاسم", "الحالة"]) + ([] if kind in sv.PERSON_KINDS else (["الفرع"] if kind == "department" else (["المصرّح لهم حاليًا"] if kind == "position" else [])))
-        self.table = QTableWidget(0, len(cols))
+        base_cols = (["الرتبة / الاسم", "الحالة", "التصنيف", "الفرع", "القسم", "الأعمال الإضافية"] if kind in sv.PERSON_KINDS else ["الاسم", "الحالة"]) + ([] if kind in sv.PERSON_KINDS else (["الفرع"] if kind == "department" else (["المصرّح لهم حاليًا"] if kind == "position" else [])))
+        cols = (["#"] + base_cols) if self.manual_order else base_cols
+        self.table = _ReorderableTable(0, len(cols)) if self.manual_order else QTableWidget(0, len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -3489,6 +3522,10 @@ class LookupPanel(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        if self.manual_order:
+            self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+            self.table.setColumnWidth(0, 52)
+            self.table.row_moved.connect(self._on_row_dropped)
         self.table.itemDoubleClicked.connect(lambda _i: self.edit())
         top = QHBoxLayout(); top.addWidget(self.search_box, 1)
         if self.category_filter:
@@ -3502,11 +3539,20 @@ class LookupPanel(QWidget):
         self.btn_delete.setEnabled(security.can("delete"))
         self.btn_delete.setToolTip("حذف نهائي للمدير فقط وبشرط ألا يكون العنصر مستخدمًا في أي سجل؛ وإلا استخدم «تعطيل».")
         row.addWidget(self.btn_delete)
-        if kind in ("branch", "position"):                      # ترتيب يدوي يظهر في كل الاختيارات والفلاتر والتوزيعات
-            row.addWidget(make_button("▲ أعلى", lambda: self.move(-1), "gray")); row.addWidget(make_button("▼ أسفل", lambda: self.move(1), "gray"))
+        if self.manual_order:                      # ترتيب يدوي سهل (سحب وإفلات + أزرار سريعة + نقل لرقم)
+            row.addWidget(make_button("⤒ للأول", lambda: self.move_to_edge(0), "gray"))
+            row.addWidget(make_button("▲ أعلى", lambda: self.move(-1), "gray"))
+            row.addWidget(make_button("▼ أسفل", lambda: self.move(1), "gray"))
+            row.addWidget(make_button("⤓ للآخر", lambda: self.move_to_edge(-1), "gray"))
+            row.addWidget(make_button("🔢 نقل إلى رقم...", self.move_to_number, "gray"))
         row.addStretch()
         layout = QVBoxLayout(self)
-        layout.addLayout(top); layout.addWidget(self.table, 1); layout.addLayout(row)
+        layout.addLayout(top)
+        if self.manual_order:
+            hint = QLabel("💡 اسحب أي صف بالماوس لأعلى أو لأسفل لإعادة الترتيب فورًا، أو استخدم أزرار الترتيب / «نقل إلى رقم».")
+            hint.setStyleSheet("color: #475569; font-size: 12px;")
+            layout.addWidget(hint)
+        layout.addWidget(self.table, 1); layout.addLayout(row)
 
     @safe
     def refresh(self) -> None:
@@ -3514,6 +3560,9 @@ class LookupPanel(QWidget):
                                     text=self.search_box.text())
         if self.category_filter and self.category_filter.currentData():
             self.items = [o for o in self.items if (o.crew_category or "other") == self.category_filter.currentData()]
+        if self.manual_order:
+            can_drag = not bool(self.search_box.text().strip())
+            self.table.setDragEnabled(can_drag)
         names, pos_map = {}, {}
         if self.kind in (*sv.PERSON_KINDS, "department"):
             names = {("b", o.id): o.name for o in sv.lookup_list("branch", False)}
@@ -3523,8 +3572,16 @@ class LookupPanel(QWidget):
         self.table.setRowCount(len(self.items))
         for i, obj in enumerate(self.items):
             person = self.kind in sv.PERSON_KINDS
-            cells = [QTableWidgetItem(obj.label if person else obj.name), QTableWidgetItem("مفعّل" if obj.is_active else "معطّل")]    # الأشخاص: «الرتبة / الاسم»
-            color_item(cells[1], "#2e7d32" if obj.is_active else "#c62828")
+            cells = []
+            if self.manual_order:
+                num_cell = QTableWidgetItem(str(i + 1))
+                num_cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                color_item(num_cell, "#475569")
+                cells.append(num_cell)
+            name_cell = QTableWidgetItem(obj.label if person else obj.name)
+            status_cell = QTableWidgetItem("مفعّل" if obj.is_active else "معطّل")
+            color_item(status_cell, "#2e7d32" if obj.is_active else "#c62828")
+            cells += [name_cell, status_cell]
             if person:
                 cells += [QTableWidgetItem(textutil.CREW_CATEGORIES.get(obj.crew_category or "other", "")),
                           QTableWidgetItem(names.get(("b", obj.branch_id), "")),
@@ -3543,6 +3600,23 @@ class LookupPanel(QWidget):
             info(self, "اختر عنصرًا من الجدول أولًا.")
             return None
         return self.items[row]
+
+    def _reselect(self, item_id: int) -> None:
+        row = next((i for i, o in enumerate(self.items) if o.id == item_id), -1)
+        if row >= 0:
+            self.table.selectRow(row)
+            self.table.scrollToItem(self.table.item(row, 0))
+
+    @safe
+    def _on_row_dropped(self, src_row: int, dst_row: int) -> None:
+        if not (0 <= src_row < len(self.items)) or not (0 <= dst_row < len(self.items)) or src_row == dst_row:
+            return
+        ids = [o.id for o in self.items]
+        moved_id = ids.pop(src_row)
+        ids.insert(dst_row, moved_id)
+        sv.lookup_set_order(self.kind, ids)
+        self.refresh()
+        self._reselect(moved_id)
 
     @safe
     def add(self) -> None:
@@ -3576,9 +3650,33 @@ class LookupPanel(QWidget):
             return
         sv.lookup_move(self.kind, item.id, direction)
         self.refresh()
-        row = next((i for i, o in enumerate(self.items) if o.id == item.id), -1)
-        if row >= 0:
-            self.table.selectRow(row)
+        self._reselect(item.id)
+
+    @safe
+    def move_to_edge(self, edge: int) -> None:
+        item = self._selected()
+        if not item:
+            return
+        sv.lookup_move_to(self.kind, item.id, 0 if edge == 0 else len(self.items) + 1000)
+        self.refresh()
+        self._reselect(item.id)
+
+    @safe
+    def move_to_number(self) -> None:
+        item = self._selected()
+        if not item or not self.items:
+            return
+        cur = next((i + 1 for i, o in enumerate(self.items) if o.id == item.id), 1)
+        pos, ok = QInputDialog.getInt(self, "نقل إلى رقم", f"الترتيب الجديد لـ «{item.name}» (من 1 إلى {len(self.items)}):",
+                                      cur, 1, len(self.items), 1)
+        if not ok or pos == cur:
+            return
+        ids = [o.id for o in self.items]
+        ids.remove(item.id)
+        ids.insert(pos - 1, item.id)
+        sv.lookup_set_order(self.kind, ids)
+        self.refresh()
+        self._reselect(item.id)
 
     @safe
     def delete(self) -> None:

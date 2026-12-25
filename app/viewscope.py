@@ -113,10 +113,13 @@ def _account_row(s, user: User) -> dict:
 
 
 def list_accounts() -> list[dict]:
-    """الحسابات النشطة فقط (لاختيار «عرض حساب شخص»): الحساب المعطّل لا يستقبل مهامًا ولا يؤكد اطلاعًا فلا متأخرات تُتابَع باسمه. للمدير فقط."""
+    """الحسابات النشطة فقط (لاختيار «عرض حساب شخص»): مرتّبة حسب ترتيب الأفرع، ومن بلا فرع في الأواخر حسب ترتيب العمل الإضافي."""
     security.require("manage_users")
+    from . import services as sv
     with Session() as s:
-        return [_account_row(s, u) for u in s.scalars(select(User).where(User.is_active.is_(True)).order_by(User.full_name, User.username))]
+        users = list(s.scalars(select(User).where(User.is_active.is_(True))).all())
+        users.sort(key=lambda u: sv.user_sort_key(s, u))
+        return [_account_row(s, u) for u in users]
 
 
 def set_view_as(user_id: int) -> dict:

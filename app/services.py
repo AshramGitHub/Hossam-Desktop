@@ -260,10 +260,34 @@ def logout() -> None:
     security.logout()
 
 
+def user_sort_key(s, user: User) -> tuple:
+    """مفتاح ترتيب موحّد للمستخدمين و«عرض حساب شخص»:
+    1) الحسابات المرتبطة بفرع (مباشرة أو عبر الشخص) حسب ترتيب الفرع (Branch.sort_order ثم الاسم).
+    2) الحسابات بدون فرع في الأواخر، مرتّبة حسب ترتيب العمل الإضافي للشخص صاحب الحساب (Position.sort_order ثم الاسم).
+    3) الحسابات بلا فرع وبلا عمل إضافي في النهاية أبجديًا."""
+    person = s.get(Person, user.person_id) if user.person_id else None
+    branch_id = user.branch_id or (person.branch_id if person is not None else None)
+    branch = s.get(Branch, branch_id) if branch_id else None
+    name_key = (user.full_name or user.username or "", user.username or "")
+    if branch is not None:
+        bo = branch.sort_order or 0
+        return (0, 1 if bo == 0 else 0, bo, branch.name or "", *name_key)
+    if person is not None:
+        pos = s.scalars(select(Position).join(PositionPerson, PositionPerson.position_id == Position.id).where(
+            PositionPerson.person_id == person.id, PositionPerson.valid_to.is_(None)
+        ).order_by(Position.sort_order == 0, Position.sort_order, Position.name)).first()
+        if pos is not None:
+            po = pos.sort_order or 0
+            return (1, 1 if po == 0 else 0, po, pos.name or "", *name_key)
+    return (2, 0, 0, "", *name_key)
+
+
 def list_users() -> list[User]:
     require("manage_users")
     with Session() as s:
-        return list(s.scalars(select(User).order_by(User.id)).all())
+        users = list(s.scalars(select(User)).all())
+        users.sort(key=lambda u: user_sort_key(s, u))
+        return users
 
 
 def commander_user_id() -> int | None:
@@ -519,25 +543,29 @@ def lookup_list(kind: str, active_only: bool = True, text: str = "", pool: str |
         return list(s.scalars(_ordered(query, kind, model)).all())
 
 
+MANUAL_ORDER_KINDS = ("entity", "branch", "position")
+
+
 def _ordered(query, kind: str, model):
-    """ترتيب القوائم: القيادة/الأفرع والأعمال الإضافية بالترتيب اليدوي (sort_order ثم الاسم)؛ الأقسام والأشخاص حسب ترتيب الفرع (الفرع الأول بأقسامه، ثم الثاني...)،
-    ومن بلا فرع في الآخر؛ وداخل كل مجموعة الترتيب الأبجدي. لا يُغيَّر أي ترتيب في قاعدة البيانات لمجرد العرض."""
-    if kind in ("branch", "position"):
-        return query.order_by(model.sort_order, model.name)
+    """ترتيب القوائم:
+    - الجهات / القيادة والأفرع / الأعمال الإضافية: بالترتيب اليدوي (sort_order ثم الاسم، وغير المرتّب 0 في الآخر).
+    - الأقسام والأشخاص (وطاقم الطلعات): حسب ترتيب الفرع (الفرع الأول بأقسامه/ضباطه، ثم الثاني...) ومن بلا فرع في الآخر."""
+    if kind in MANUAL_ORDER_KINDS:
+        return query.order_by(model.sort_order == 0, model.sort_order, model.name)
     if kind == "department" or kind in PERSON_KINDS:
         return (query.outerjoin(Branch, Branch.id == model.branch_id)
-                .order_by(Branch.id.is_(None), Branch.sort_order, Branch.name, model.name))
+                .order_by(Branch.id.is_(None), Branch.sort_order == 0, Branch.sort_order, Branch.name, model.name))
     return query.order_by(model.name)
 
 
 def lookup_set_order(kind: str, ordered_ids: list[int]) -> None:
-    """يحفظ الترتيب اليدوي (القيادة/الأفرع أو الأعمال الإضافية): ordered_ids بالترتيب المطلوب؛ ما لم يُذكر يلحق بالآخر بترتيبه الحالي. يُسنَد 1..n لكل العناصر."""
+    """يحفظ الترتيب اليدوي (الجهات أو القيادة/الأفرع أو الأعمال الإضافية): ordered_ids بالترتيب المطلوب؛ ما لم يُذكر يلحق بالآخر بترتيبه الحالي. يُسنَد 1..n لكل العناصر."""
     require("manage_lists")
-    if kind not in ("branch", "position"):
+    if kind not in MANUAL_ORDER_KINDS:
         raise AppError("هذه القائمة لا تدعم الترتيب اليدوي.")
     model = _model(kind)
     with Session() as s, s.begin():
-        current = list(s.scalars(select(model).order_by(model.sort_order, model.name)).all())
+        current = list(s.scalars(select(model).order_by(model.sort_order == 0, model.sort_order, model.name)).all())
         by_id = {o.id: o for o in current}
         wanted = [i for i in dict.fromkeys(ordered_ids) if i in by_id]
         final = [by_id[i] for i in wanted] + [o for o in current if o.id not in set(wanted)]
@@ -549,15 +577,33 @@ def lookup_set_order(kind: str, ordered_ids: list[int]) -> None:
 def lookup_move(kind: str, item_id: int, direction: int) -> None:
     """تحريك عنصر خطوة لأعلى (direction=-1) أو لأسفل (+1) في الترتيب اليدوي."""
     require("manage_lists")
+    if kind not in MANUAL_ORDER_KINDS:
+        raise AppError("هذه القائمة لا تدعم الترتيب اليدوي.")
     model = _model(kind)
     with Session() as s:
-        ids = [o.id for o in s.scalars(select(model).order_by(model.sort_order, model.name)).all()]
+        ids = [o.id for o in s.scalars(select(model).order_by(model.sort_order == 0, model.sort_order, model.name)).all()]
     if item_id not in ids:
         raise AppError("العنصر غير موجود.")
     i = ids.index(item_id)
     j = i + (1 if direction > 0 else -1)
     if 0 <= j < len(ids):
         ids[i], ids[j] = ids[j], ids[i]
+    lookup_set_order(kind, ids)
+
+
+def lookup_move_to(kind: str, item_id: int, target_index: int) -> None:
+    """نقل عنصر مباشرة إلى موضع محدد (0 = الأول، len-1 = الآخر) في الترتيب اليدوي."""
+    require("manage_lists")
+    if kind not in MANUAL_ORDER_KINDS:
+        raise AppError("هذه القائمة لا تدعم الترتيب اليدوي.")
+    model = _model(kind)
+    with Session() as s:
+        ids = [o.id for o in s.scalars(select(model).order_by(model.sort_order == 0, model.sort_order, model.name)).all()]
+    if item_id not in ids:
+        raise AppError("العنصر غير موجود.")
+    ids.remove(item_id)
+    pos = max(0, min(int(target_index), len(ids)))
+    ids.insert(pos, item_id)
     lookup_set_order(kind, ids)
 
 

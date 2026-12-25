@@ -123,6 +123,8 @@ class AccountPickerDialog(QDialog):
         header.setSectionsMovable(True); header.setStretchLastSection(True); header.setSortIndicatorShown(True)
         header.setMinimumSectionSize(90)
         self.table.setSortingEnabled(True)
+        self.proxy.sort(-1)
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         for c, w in enumerate(self.DEFAULT_WIDTHS):
             self.table.setColumnWidth(c, w)
         self._restore_state()
