@@ -477,7 +477,7 @@ class UserDialog(QDialog):
 
 
 class UsersPage(QWidget):
-    COLS = ["اسم المستخدم", "الاسم الكامل", "الدور", "الفرد / الضابط", "الفرع", "الحالة", "آخر دخول", "القائد"]
+    COLS = ["اسم المستخدم", "الاسم الكامل", "الدور", "الشخص", "الفرع", "الحالة", "آخر دخول", "القائد"]
 
     def __init__(self):
         super().__init__()
@@ -571,7 +571,7 @@ class UsersPage(QWidget):
                     branch_txt = branches.get(u.branch_id, "؟")
                     branch_direct = True
                 elif p_obj is not None and getattr(p_obj, "branch_id", None):
-                    branch_txt = f"{branches.get(p_obj.branch_id, '؟')} (عبر الفرد)"
+                    branch_txt = f"{branches.get(p_obj.branch_id, '؟')} (عبر الشخص)"
                     branch_direct = False
                 else:
                     branch_txt = "—"
