@@ -638,7 +638,7 @@ class PendingPage(QWidget):
                                     ("done", "✅  مهام أنجزت")], "all")
         self.segments.changed.connect(self._on_segment_changed)
         self.toggle = make_button("🔎  فلاتر", self._toggle_panel, "gray"); self.toggle.setCheckable(True)
-        refresh_btn = make_button("تحديث", self._reset, "gray"); refresh_btn.setToolTip(REFRESH_TIP)
+        refresh_btn = make_button("تحديث", lambda: self._reset(force=True), "gray"); refresh_btn.setToolTip(REFRESH_TIP)
         self.btn_export = make_button("تصدير Excel", self.export, "gray")
         self.btn_export.setEnabled(security.can("export"))
         self.summary = QLabel(); self.summary.setObjectName("sectionTitle")
@@ -677,26 +677,33 @@ class PendingPage(QWidget):
         self.active_filters = ActiveFiltersBar(self.panel.clear)
         layout.addWidget(self.segments); layout.addWidget(self.active_filters); layout.addWidget(self.panel_card)
         layout.addWidget(self.summary); layout.addWidget(self.scroll, 1)
-        # قسم «التوزيعات الإلكترونية» هنا هو نفس صفحة التوزيعات المستقلة (نفس المكوّن) فيتطابق الشكل والتفاصيل تلقائيًا
-        from .ui_distribution import ElectronicDistributionsPage
-        self.dist_view = ElectronicDistributionsPage(embedded=True, initial_status="pending")
-        self.dist_view.setVisible(False)
-        layout.addWidget(self.dist_view, 1)
+        self._dist_view = None                                            # تحميل كسول لقسم التوزيعات (يُبنى عند فتح تبويبه فقط لتسريع فتح مركز المتابعة)
         self._morning_mode = False
         self._morning_view = None
         self.items: list[dict] = []
         self.done_items: list[dict] = []
         self._cache: dict | None = None                                 # تخزين آخر تحميل لتبديل التبويبات فوريًا بدون إعادة استعلام القاعدة
+        self._last_sig = None                                           # بصمة آخر تحميل لتفادي إعادة الاستعلام والرسم إن لم تتغير البيانات
+        self._lists_dirty = False
         self._dist_dirty = True
         self._visit_helper = None
         self._voyage_helper = None
+
+    @property
+    def dist_view(self):
+        if self._dist_view is None:
+            from .ui_distribution import ElectronicDistributionsPage
+            self._dist_view = ElectronicDistributionsPage(embedded=True, initial_status="pending")
+            self._dist_view.setVisible(False)
+            self._main_layout.addWidget(self._dist_view, 1)
+        return self._dist_view
 
     @property
     def visit_helper(self):
         if self._visit_helper is None:
             from .ui_visits import VisitsPage
             self._visit_helper = VisitsPage(); self._visit_helper.setParent(self); self._visit_helper.hide()
-            self._visit_helper.changed.connect(self.refresh)
+            self._visit_helper.changed.connect(lambda: self.refresh(force=True))
         return self._visit_helper
 
     @property
@@ -704,15 +711,19 @@ class PendingPage(QWidget):
         if self._voyage_helper is None:
             from .ui_voyages import VoyagesPage as _VoyagesPage
             self._voyage_helper = _VoyagesPage(); self._voyage_helper.setParent(self); self._voyage_helper.hide()
-            self._voyage_helper.changed.connect(self.refresh)
+            self._voyage_helper.changed.connect(lambda: self.refresh(force=True))
         return self._voyage_helper
 
     def _toggle_panel(self) -> None:
-        self.panel_card.setVisible(self.toggle.isChecked())
+        on = self.toggle.isChecked()
+        if on and self._lists_dirty:
+            self.panel.reload_lists()
+            self._lists_dirty = False
+        self.panel_card.setVisible(on)
 
-    def _reset(self) -> None:
+    def _reset(self, force: bool = False) -> None:
         self.limit = self.PAGE
-        self.refresh()
+        self.refresh(force=force)
 
     @safe
     def _on_segment_changed(self, _seg: str = "") -> None:
@@ -747,10 +758,26 @@ class PendingPage(QWidget):
                 w.hide(); w.setParent(None); w.deleteLater()
 
     @safe
-    def refresh(self) -> None:
-        self.panel.reload_lists()
+    def refresh(self, force: bool = False) -> None:
+        if self._morning_mode:
+            self._ensure_morning_view().refresh()
+            return
+        from . import database as db, viewscope
+        flt = self.panel.filters()
+        va = viewscope.view_as_info()
+        sig = (db.db_signature(), viewscope.get_mode(), va["id"] if va else None, flt, self.limit)
+        if not force and self._cache is not None and sig == self._last_sig:
+            if getattr(self, "_rendered_seg", None) == self.segments.value():
+                return
+            self._render_current()
+            return
+        if self.panel_card.isVisible():
+            self.panel.reload_lists()
+            self._lists_dirty = False
+        else:
+            self._lists_dirty = True
         self.active_filters.update_chips(panel_active_chips(self.panel), self.toggle)
-        self.items, self.done_items = reports.follow_up(self.panel.filters(), honor_view_as=True)          # «عرض حساب شخص» للمدير يسري هنا (رؤية فقط)
+        self.items, self.done_items = reports.follow_up(flt, honor_view_as=True)          # «عرض حساب شخص» للمدير يسري هنا (رؤية فقط)
         seg = self.segments.value()
         n_records = len({(i["kind"], i["record_id"]) for i in self.items})
         counts = {}
@@ -772,18 +799,18 @@ class PendingPage(QWidget):
         from . import distribution as dist
         dist_rows = dist.group_followup(dist.pending_followup(honor_view_as=True))                   # سجلات توزيعات تحتاج تأكيد اطلاع (فور الإضافة، بلا مهلة؛ ضمن نطاق العرض؛ كل سجل مرة)
         counts["dist"] = len(dist_rows)
-        from . import viewscope
         viewing = viewscope.view_as_info() is not None                       # التقرير والتصدير يخصان حساب المدير الفعلي لا الحساب المعروض: يُوقفان أثناء العرض
         self.btn_report.setEnabled(not viewing); self.btn_export.setEnabled(security.can("export") and not viewing)
         tip = "غير متاح أثناء «عرض حساب شخص»: يخص حسابك الفعلي. ارجع إلى «ما يخص حسابي» أو «عرض جميع البيانات»." if viewing else ""
         self.btn_report.setToolTip(tip); self.btn_export.setToolTip(tip)
         # «الكل» = المكاتبات والإشارات + الزيارات التي تحتاج تقريرًا + طلعات الإبحار التي تحتاج متابعة. فلاتر السجلات
         # (الفرع/القسم/النوع/التاريخ...) تخص المكاتبات والإشارات فقط، فعند استعمالها تُخفى الزيارات والطلعات من «الكل».
-        extras = dataclasses.replace(self.panel.filters(), scoped=False) == reports.Filters()          # نطاق العرض ليس فلترًا يختاره المستخدم
+        extras = dataclasses.replace(flt, scoped=False) == reports.Filters()          # نطاق العرض ليس فلترًا يختاره المستخدم
         counts["all"] = n_records + (len(needs) + len(voy_rows) + len(dist_rows) if extras else 0)
         self.segments.set_counts(counts)
         self._cache = {"needs": needs, "follow_visits": follow_visits, "voy_rows": voy_rows,
                        "voy_has_links": need_links, "dist_rows": dist_rows, "extras": extras}
+        self._last_sig = sig
         self._dist_dirty = True
         self._render_current()
 
@@ -802,11 +829,15 @@ class PendingPage(QWidget):
             cache["voy_rows"] = voy_rows
             cache["voy_has_links"] = True
         if self._morning_mode:
-            for w in (self.segments, self.active_filters, self.panel_card, self.summary, self.scroll, self.dist_view):
+            self._rendered_seg = None
+            for w in (self.segments, self.active_filters, self.panel_card, self.summary, self.scroll):
                 w.setVisible(False)
+            if self._dist_view is not None:
+                self._dist_view.setVisible(False)
             self._ensure_morning_view().setVisible(True)
             self._ensure_morning_view().refresh()
             return
+        self._rendered_seg = seg
         self.segments.setVisible(True)
         if self._morning_view is not None:
             self._morning_view.setVisible(False)
@@ -815,12 +846,14 @@ class PendingPage(QWidget):
             w.setVisible(not is_dist)
         self.active_filters.setVisible(bool(panel_active_chips(self.panel)) and not is_dist)
         self.panel_card.setVisible(self.toggle.isChecked() and not is_dist)
-        self.dist_view.setVisible(is_dist)
         if is_dist:
+            self.dist_view.setVisible(True)
             if self._dist_dirty:
                 self.dist_view.refresh()
                 self._dist_dirty = False
             return
+        if self._dist_view is not None:
+            self._dist_view.setVisible(False)
         self.scroll.setUpdatesEnabled(False)
         try:
             if seg == "visits":

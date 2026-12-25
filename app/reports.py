@@ -65,6 +65,7 @@ class Filters:
     favorites_only: bool = False    # المهمة للغاية فقط (المفضلة المرئية للحساب الحالي، favorites)
     view_as: bool = False           # داخلي: مركز المتابعة يطبّق «عرض حساب شخص» (viewscope) بدل نطاق المدير نفسه؛ ليس فلترًا يختاره المستخدم
     scoped: bool = False            # نطاق العرض الموحّد (viewscope): True = قصر النتائج على ما يخص الحساب لو اختار «ما يخص حسابي فقط»؛ ليس فلترًا يختاره المستخدم
+    followup_only: bool = False     # داخلي: قصر استعلام SQL في مركز المتابعة على السجلات التي تحتاج رد/عرض أو لها مهام فقط (تسريع كبير)
 
 
 @dataclass
@@ -220,6 +221,9 @@ def _apply_sql(query, R, A, fk: str, kind: str, f: Filters):
                                Presentation.target_type == ttype, Presentation.target_id == tid)))
     if targets:
         query = query.where(or_(*targets))
+    if f.followup_only:
+        has_task = exists().where(Presentation.kind == kind, Presentation.record_id == R.id)
+        query = query.where(or_(R.response_required.is_(True), R.presentation_required.is_(True), has_task))
     return query
 
 
@@ -712,6 +716,7 @@ def _done_rows(entries: list, f: Filters) -> list[dict]:
 
 def pending_actions(f: Filters, category: str = "") -> list[dict]:
     require("view")
+    f = replace(f, followup_only=True)
     rows = _pending_rows(_entries(f), f)
     return [x for x in rows if _category_match(x, category)] if category else rows
 
@@ -720,7 +725,7 @@ def follow_up(f: Filters, honor_view_as: bool = False) -> tuple[list[dict], list
     """مركز المتابعة بتبويباته: (البنود المفتوحة، المهام المنجزة) من مرور واحد على السجلات.
     honor_view_as=True (شاشة مركز المتابعة فقط): لو اختار المدير «عرض حساب شخص» فالقصر بنطاق ذلك الحساب في الاستعلام وفي التصفية معًا."""
     require("view")
-    f = replace(f, view_as=honor_view_as)
+    f = replace(f, view_as=honor_view_as, followup_only=True)
     entries = _entries(f)
     pending, done = _pending_rows(entries, f), _done_rows(entries, f)
     from . import viewscope
