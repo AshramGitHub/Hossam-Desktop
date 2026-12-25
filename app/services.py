@@ -2485,22 +2485,104 @@ def restore_from_archive(path, password: str = "") -> dict:
     return {"manifest": manifest, "safety": safety}
 
 
-def auto_backup(keep: int = 10) -> Path | None:
-    """نسخة تلقائية صامتة (قاعدة البيانات + الإعدادات) مرة كل يوم عند دخول المدير، ويُحتفظ بآخر `keep` نسخة فقط.
-    هذه نسخ داخل مجلد data؛ للحماية من فقد الجهاز استخدم «نسخة احتياطية وحفظها في مكان آخر»."""
+AUTO_BACKUP_KEEP_OPTIONS: tuple[int, ...] = (7, 14, 30)
+IDLE_LOCK_OPTIONS: tuple[tuple[int, str], ...] = (
+    (5, "بعد 5 دقائق"),
+    (10, "بعد 10 دقائق"),
+    (15, "بعد 15 دقيقة (موصى به)"),
+    (30, "بعد 30 دقيقة"),
+    (60, "بعد 60 دقيقة"),
+    (0, "معطّل (لا يقفل تلقائيًا)"),
+)
+
+
+def get_auto_backup_keep() -> int:
+    """عدد النسخ اليومية التلقائية التي يُحتفظ بها في data/backups/auto (الافتراضي 14 يومًا)."""
+    try:
+        val = int(_settings_read().get("auto_backup_keep", 14))
+        return val if val in AUTO_BACKUP_KEEP_OPTIONS else 14
+    except (TypeError, ValueError):
+        return 14
+
+
+def set_auto_backup_keep(keep: int) -> int:
     require("backup")
+    val = int(keep)
+    if val not in AUTO_BACKUP_KEEP_OPTIONS:
+        raise AppError("عدد الأيام المختار غير مدعوم.")
+    _settings_write(auto_backup_keep=val)
+    with Session() as s, s.begin():
+        _audit(s, "settings", "app", None, {"الاحتفاظ بالنسخ اليومية": val})
+    return val
+
+
+def get_idle_lock_minutes() -> int:
+    """مهلة قفل الشاشة التلقائي عند الخمول بالدقائق (الافتراضي 15 دقيقة؛ 0 = معطّل)."""
+    env_val = os.environ.get("CORRESPONDENCE_SESSION_IDLE_MINUTES")
+    if env_val is not None and str(env_val).strip() != "":
+        try:
+            return max(0, int(env_val))
+        except ValueError:
+            pass
+    raw = _settings_read().get("idle_lock_minutes")
+    if raw is None:
+        return 15
+    try:
+        val = int(raw)
+        return val if val in {m for m, _ in IDLE_LOCK_OPTIONS} else 15
+    except (TypeError, ValueError):
+        return 15
+
+
+def set_idle_lock_minutes(minutes: int) -> int:
+    require("manage_users")
+    val = int(minutes)
+    if val not in {m for m, _ in IDLE_LOCK_OPTIONS}:
+        raise AppError("مهلة القفل المختارة غير مدعومة.")
+    _settings_write(idle_lock_minutes=val)
+    with Session() as s, s.begin():
+        _audit(s, "settings", "app", None, {"قفل الخمول (دقائق)": val})
+    return val
+
+
+def verify_current_password(password: str) -> bool:
+    """التحقق من كلمة مرور الحساب الحالي لفتح شاشة القفل دون إنهاء الجلسة."""
+    me = security.current()
+    if me is None or not password:
+        return False
+    with Session() as s:
+        u = s.get(User, me.id)
+        if u is None or not u.is_active:
+            return False
+        return bool(security.verify_password(password, u.password_hash))
+
+
+def auto_backup(keep: int | None = None, *, force: bool = False, silent_any_user: bool = False) -> Path | None:
+    """نسخة يومية تلقائية صامتة (قاعدة البيانات + الإعدادات) عند أول فتح يوميًا، ويُحتفظ بآخر `keep` يوم فقط.
+    آمنة للعمل على مجلد مشترك (تتحقق مرة ثانية داخل db_lock حتى لا تتكرر لو فتح جهازان في نفس اللحظة)."""
+    if silent_any_user:
+        if security.current() is None:
+            return None
+    else:
+        require("backup")
+    keep_n = int(keep) if keep is not None else get_auto_backup_keep()
     folder = BACKUP_DIR / "auto"
     folder.mkdir(parents=True, exist_ok=True)
-    existing = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
-    if existing and (datetime.now().timestamp() - existing[-1].stat().st_mtime) < 20 * 3600:
-        return None
-    target = migrations.unique_dir(folder, "auto")
+    if not force:
+        existing = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+        if existing and (datetime.now().timestamp() - existing[-1].stat().st_mtime) < 20 * 3600:
+            return None
     with db_lock():
+        if not force:
+            existing = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+            if existing and (datetime.now().timestamp() - existing[-1].stat().st_mtime) < 20 * 3600:
+                return None
+        target = migrations.unique_dir(folder, "auto")
         migrations.backup_database(DB_PATH, target)
     if SETTINGS_PATH.exists():
         shutil.copy2(SETTINGS_PATH, target / "settings.json")
     _state_write(last_auto=clock.now())
-    for old in sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[:-keep]:
+    for old in sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[:-keep_n]:
         shutil.rmtree(old, ignore_errors=True)
     return target
 
@@ -2599,7 +2681,10 @@ def backup_status() -> dict:
         except Exception:
             return None
     last_export, last_auto, last_weekly = parse("last_export"), parse("last_auto"), parse("last_weekly")
+    auto_folder = BACKUP_DIR / "auto"
+    auto_count = sum(1 for p in auto_folder.iterdir() if p.is_dir()) if auto_folder.exists() else 0
     return {"last_export": last_export, "last_export_path": st.get("last_export_path", ""), "last_auto": last_auto,
+            "auto_count": auto_count, "auto_keep": get_auto_backup_keep(),
             "last_weekly": last_weekly, "last_weekly_path": st.get("last_weekly_path", ""),
             "weekly_dir": auto_backup_dir(),
             "days_since_export": (clock.now() - last_export).days if last_export else None}

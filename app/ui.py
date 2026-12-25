@@ -3936,6 +3936,32 @@ class BackupPage(QWidget):
         wl.addWidget(wh); wl.addWidget(wexp); wl.addWidget(self.weekly_dir); wl.addWidget(self.weekly_status); wl.addLayout(wrow)
         body.addWidget(weekly_card)
 
+        # ---- النسخ التلقائي اليومي الصامت + قفل الشاشة التلقائي عند الخمول
+        auto_card = make_card(); al_auto = QVBoxLayout(auto_card); al_auto.setContentsMargins(18, 14, 18, 14); al_auto.setSpacing(8)
+        ah = QLabel("النسخ اليومي التلقائي الصامت وقفل الشاشة عند الخمول"); ah.setObjectName("sectionTitle")
+        aexp = QLabel("يأخذ البرنامج نسخة تلقائية صامتة لقاعدة البيانات مرة يوميًا عند أول فتح لأي مستخدم (آمن على السيرفر المشترك)، "
+                      "ويقفل الشاشة تلقائيًا بكلمة المرور عند ترك الجهاز بدون استخدام.")
+        aexp.setWordWrap(True)
+        self.daily_status = QLabel(); self.daily_status.setWordWrap(True)
+        arow = QHBoxLayout(); arow.setSpacing(10)
+        self.daily_keep_combo = QComboBox()
+        for d in sv.AUTO_BACKUP_KEEP_OPTIONS:
+            self.daily_keep_combo.addItem(f"آخر {d} يومًا", d)
+        self.daily_keep_combo.setMinimumWidth(130)
+        self.idle_lock_combo = QComboBox()
+        for mins, lbl in sv.IDLE_LOCK_OPTIONS:
+            self.idle_lock_combo.addItem(lbl, mins)
+        self.idle_lock_combo.setMinimumWidth(185)
+        self.idle_lock_combo.setEnabled(security.can("manage_users"))
+        arow.addWidget(QLabel("الاحتفاظ بالنسخ اليومية:")); arow.addWidget(self.daily_keep_combo)
+        arow.addSpacing(12)
+        arow.addWidget(QLabel("قفل الشاشة عند الخمول:")); arow.addWidget(self.idle_lock_combo)
+        arow.addWidget(make_button("✔  حفظ الإعدادات", self.save_auto_settings, "success"))
+        arow.addWidget(make_button("أخذ نسخة يومية الآن", self.daily_now, "gray"))
+        arow.addStretch(1)
+        al_auto.addWidget(ah); al_auto.addWidget(aexp); al_auto.addWidget(self.daily_status); al_auto.addLayout(arow)
+        body.addWidget(auto_card)
+
         # ---- صيانة المرفقات ونقل المسارات (فحص الصحة + تصدير Excel + بحث ذكي + التحويل لمسار نسبي + استبدال المسار)
         att_card = make_card(); al = QVBoxLayout(att_card); al.setContentsMargins(18, 14, 18, 14); al.setSpacing(10)
         ah = QLabel("🔧  صيانة المرفقات ونقل المسارات (للمدير)"); ah.setObjectName("sectionTitle")
@@ -4037,6 +4063,18 @@ class BackupPage(QWidget):
         else:
             self.weekly_status.setText("لم تُؤخذ نسخة أسبوعية بعد (تُؤخذ تلقائيًا عند دخول المدير أو المحرر).")
             self.weekly_status.setStyleSheet("color: #b45309;")
+        if st["last_auto"]:
+            self.daily_status.setText(f"✔ آخر نسخة يومية تلقائية: {fmt_dt(st['last_auto'])}  •  المحفوظ حاليًا: {st['auto_count']} من أصل {st['auto_keep']} يومًا (داخل data/backups/auto)")
+            self.daily_status.setStyleSheet("color: #15803d; font-weight: bold;")
+        else:
+            self.daily_status.setText(f"تُؤخذ النسخة اليومية تلقائيًا عند أول فتح للبرنامج يوميًا (الاحتفاظ بآخر {st['auto_keep']} يومًا).")
+            self.daily_status.setStyleSheet("color: #475569;")
+        kidx = self.daily_keep_combo.findData(st["auto_keep"])
+        if kidx >= 0:
+            self.daily_keep_combo.setCurrentIndex(kidx)
+        iidx = self.idle_lock_combo.findData(sv.get_idle_lock_minutes())
+        if iidx >= 0:
+            self.idle_lock_combo.setCurrentIndex(iidx)
         info_ = sv.storage_info()
         if info_["network"]:
             self.storage.setText("ℹ مجلد البيانات على مسار شبكة: فُعِّل «الوضع الآمن للمشاركة» (قفل بالدور بين الأجهزة) فيعمل أكثر من جهاز "
@@ -4057,6 +4095,23 @@ class BackupPage(QWidget):
                 ]
                 for j, (v, sk) in enumerate(cells):
                     self.sessions.setItem(i, j, ui_table.make_item(v, sk))
+
+    @safe
+    def save_auto_settings(self) -> None:
+        keep = int(self.daily_keep_combo.currentData() or 14)
+        sv.set_auto_backup_keep(keep)
+        if security.can("manage_users"):
+            mins = int(self.idle_lock_combo.currentData() if self.idle_lock_combo.currentData() is not None else 15)
+            sv.set_idle_lock_minutes(mins)
+        self.refresh()
+        toast(self, "تم حفظ إعدادات النسخ اليومي وقفل الشاشة بنجاح")
+
+    @safe
+    def daily_now(self) -> None:
+        with busy_cursor():
+            out = sv.auto_backup(force=True)
+        self.refresh()
+        info(self, f"تم أخذ النسخة اليومية بنجاح:\n{out}")
 
     @safe
     def export_backup(self) -> None:
@@ -4441,6 +4496,78 @@ class _IdleActivityFilter(QObject):
         return False
 
 
+class LockScreenDialog(QDialog):
+    """شاشة قفل أنيقة لحماية البيانات عند الخمول أو القفل اليدوي (تفتح بكلمة مرور الحساب الحالي دون فقد الشاشة المفتوحة)."""
+    SWITCH_USER = 2
+
+    def __init__(self, parent=None, reason: str = "بسبب عدم النشاط"):
+        super().__init__(parent)
+        self.setWindowTitle("قفل الشاشة — " + BRAND_SHIP)
+        self.setModal(True)
+        self.setFixedWidth(440)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowCloseButtonHint & ~Qt.WindowType.WindowContextHelpButtonHint)
+        me = security.current()
+        who = f"{me.full_name} ({me.username})" if me and me.full_name else (me.username if me else "")
+
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+        hdr = QFrame()
+        hdr.setStyleSheet("QFrame { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0f2547, stop:1 #1e3a6d); "
+                          "border-bottom: 3px solid #d4a017; }")
+        hl = QVBoxLayout(hdr); hl.setContentsMargins(20, 18, 20, 16); hl.setSpacing(4)
+        t1 = QLabel("🔒  تم قفل الشاشة لحماية البيانات")
+        t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t1.setStyleSheet("QLabel { color: #ffd27a; font-size: 16px; font-weight: bold; background: transparent; }")
+        t2 = QLabel(f"{BRAND_SHIP}  •  {reason}")
+        t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t2.setStyleSheet("QLabel { color: #cbd5e1; font-size: 12px; background: transparent; }")
+        hl.addWidget(t1); hl.addWidget(t2)
+        root.addWidget(hdr)
+
+        body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(22, 18, 22, 18); bl.setSpacing(10)
+        user_lbl = QLabel(f"👤  الحساب الحالي:  {who}")
+        user_lbl.setStyleSheet("QLabel { font-weight: bold; color: #0f2547; font-size: 13px; }")
+        self.pw = QLineEdit()
+        self.pw.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw.setPlaceholderText("أدخل كلمة المرور لفتح الشاشة...")
+        self.pw.setMinimumHeight(36)
+        self.pw.returnPressed.connect(self._unlock)
+        self.err = QLabel("")
+        self.err.setStyleSheet("QLabel { color: #b91c1c; font-weight: bold; font-size: 12px; }")
+        self.err.setVisible(False)
+        btn_open = make_button("🔓  فتح الشاشة", self._unlock, "primary")
+        btn_open.setMinimumHeight(36)
+        btn_switch = make_button("تبديل المستخدم / تسجيل الخروج", self._switch_user, "gray")
+        bl.addWidget(user_lbl)
+        bl.addWidget(self.pw)
+        bl.addWidget(self.err)
+        bl.addWidget(btn_open)
+        bl.addWidget(btn_switch)
+        root.addWidget(body)
+        self.pw.setFocus()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape:
+            event.ignore()
+            return
+        super().keyPressEvent(event)
+
+    def reject(self) -> None:
+        # لا يُغلق القفل إلا بكلمة المرور الصحيحة أو تبديل المستخدم
+        return
+
+    def _unlock(self) -> None:
+        if sv.verify_current_password(self.pw.text()):
+            self.accept()
+            return
+        self.err.setText("كلمة المرور غير صحيحة. حاول مرة أخرى.")
+        self.err.setVisible(True)
+        self.pw.clear()
+        self.pw.setFocus()
+
+    def _switch_user(self) -> None:
+        self.done(self.SWITCH_USER)
+
+
 # ---------------------------------------------------------------- النافذة الرئيسية
 class MainWindow(QMainWindow):
     _backup_done = Signal()
@@ -4603,6 +4730,9 @@ class MainWindow(QMainWindow):
         self.btn_refresh_top = make_button("🔄  تحديث", self.refresh_all, "gray")
         self.btn_refresh_top.setToolTip("تحديث بيانات الصفحة الحالية والإشعارات والعدّادات (F5)")
         self.btn_refresh_top.setFixedHeight(32); self.btn_refresh_top.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_lock_top = make_button("🔒", lambda: self.lock_screen("قفل يدوي"), "gray")
+        self.btn_lock_top.setToolTip("قفل الشاشة فورًا لحماية البيانات (Ctrl+L)")
+        self.btn_lock_top.setFixedSize(36, 32)
         self.bell = make_button("🔔  الإشعارات", self.goto_notifications, "gray")
         self.bell.setToolTip("المكاتبات والإشارات الجديدة والردود التي تمت")
         from .ui_scope import ScopeToggle, follow_scope
@@ -4613,8 +4743,9 @@ class MainWindow(QMainWindow):
         follow_scope(self, lambda _m: self._schedule_badges(generate=False))
         self.bell.setFixedHeight(32); self.bell.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         row1 = QHBoxLayout(); row1.setSpacing(6)
-        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.bell)
+        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.btn_lock_top); row1.addWidget(self.bell)
         row1.setAlignment(self.btn_refresh_top, Qt.AlignmentFlag.AlignVCenter)
+        row1.setAlignment(self.btn_lock_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.bell, Qt.AlignmentFlag.AlignVCenter)
         scope_box = QFrame(); scope_box.setObjectName("scopeBox")                    # بدون إطار مزدوج حول SegmentBar
         scope_box.setStyleSheet("QFrame#scopeBox { background: transparent; border: none; }")
@@ -4633,6 +4764,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self.focus_search)
         QShortcut(QKeySequence("Ctrl+E"), self, activated=lambda: self.current_list().export())
         QShortcut(QKeySequence("F5"), self, activated=self.refresh_all)
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=lambda: self.lock_screen("قفل يدوي"))
 
         self.sidebar.setCurrentRow(0)
         self._apply_sidebar_state()
@@ -4765,8 +4897,8 @@ class MainWindow(QMainWindow):
         self.notif_timer = QTimer(self); self.notif_timer.setInterval(15_000 if is_net else 8_000)
         self.notif_timer.timeout.connect(self._poll_notifications_silent)
         self.notif_timer.start()
-        if security.can("backup"):
-            QTimer.singleShot(500, self, self._run_startup_backups)
+        self._locked = False
+        QTimer.singleShot(500, self, self._run_startup_backups)
         self._update_backup_note()
         QTimer.singleShot(120, self, self._update_badges)
         if sv.storage_info()["network"]:
@@ -4776,41 +4908,63 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _idle_timeout_seconds() -> int:
-        try:
-            return max(60, int(os.environ.get("CORRESPONDENCE_SESSION_IDLE_MINUTES", "30")) * 60)
-        except ValueError:
-            return 1800
+        mins = sv.get_idle_lock_minutes()
+        return mins * 60 if mins > 0 else 0
 
     def _mark_activity(self) -> None:
+        if not getattr(self, "_locked", False):
+            self._last_activity = time.monotonic()
+
+    def lock_screen(self, reason: str = "قفل يدوي") -> None:
+        """قفل الشاشة وإخفاء المحتوى فورًا مع إمكانية الفتح بكلمة المرور دون إغلاق البرنامج أو فقد الشاشة المفتوحة."""
+        if getattr(self, "_locked", False) or self._idle_timed_out:
+            return
+        self._locked = True
+        cw = self.centralWidget()
+        if cw is not None:
+            cw.setVisible(False)
+        try:
+            res = LockScreenDialog(self, reason=reason).exec()
+        finally:
+            self._locked = False
+        if res == LockScreenDialog.SWITCH_USER:
+            self._idle_timed_out = True
+            for timer in (getattr(self, "ping_timer", None), getattr(self, "refresh_timer", None), getattr(self, "notif_timer", None)):
+                if timer is not None:
+                    timer.stop()
+            self._end_session()
+            sv.logout()
+            QApplication.exit(RESTART_CODE)
+            return
+        if cw is not None:
+            cw.setVisible(True)
         self._last_activity = time.monotonic()
 
     def _check_idle_timeout(self) -> bool:
-        """قفل الجلسة تلقائيًا والعودة لشاشة الدخول بعد انتهاء مهلة الخمول (افتراضيًا 30 دقيقة)."""
-        if self._idle_timed_out:
+        """قفل الشاشة تلقائيًا عند انتهاء مهلة الخمول (الافتراضي 15 دقيقة، قابل للتعديل من النسخ الاحتياطي)."""
+        if self._idle_timed_out or getattr(self, "_locked", False):
             return True
-        if time.monotonic() - self._last_activity <= self._idle_timeout_seconds():
+        limit = self._idle_timeout_seconds()
+        if limit <= 0:
             return False
-        self._idle_timed_out = True
-        for timer in (getattr(self, "ping_timer", None), getattr(self, "refresh_timer", None)):
-            if timer is not None:
-                timer.stop()
-        self._end_session()
-        sv.logout()
-        try:
-            info(self, "انتهت الجلسة تلقائيًا بسبب عدم النشاط.\nيُرجى تسجيل الدخول من جديد.")
-        except Exception:
-            pass
-        QApplication.exit(RESTART_CODE)
-        return True
+        if time.monotonic() - self._last_activity <= limit:
+            return False
+        self.lock_screen("بسبب عدم النشاط")
+        return self._idle_timed_out
 
     def _run_startup_backups(self) -> None:
-        """تشغيل النسخ التلقائي اليومي والأسبوعي في خيط خلفي حتى لا يتجمد تشغيل البرنامج."""
+        """تشغيل النسخ اليومي التلقائي الصامت (لأي مستخدم عند أول فتح يوميًا) والأسبوعي (لمن له صلاحية) في خيط خلفي."""
+        can_weekly = security.can("backup")
         def _worker() -> None:
-            for job in (sv.auto_backup, sv.weekly_backup):
+            try:
+                sv.auto_backup(silent_any_user=True)
+            except Exception:
+                log.exception("تعذّر أخذ النسخة اليومية التلقائية")
+            if can_weekly:
                 try:
-                    job()
+                    sv.weekly_backup()
                 except Exception:
-                    log.exception("تعذّر أخذ النسخة التلقائية (%s)", job.__name__)
+                    log.exception("تعذّر أخذ النسخة الأسبوعية التلقائية")
             try:
                 self._backup_done.emit()
             except RuntimeError:
