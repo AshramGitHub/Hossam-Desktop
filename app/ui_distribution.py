@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import dist_rules, distribution, security, services as sv, status_style, workflow
+from . import dist_rules, distribution, security, services as sv, status_style, ui_table, workflow
 from .ui import (DateRangeFilter, FlowLayout, SegmentBar, _combo, ask, color_item, fmt_dt, info, make_button, make_card, page_title, safe)
 
 # أحمر حتى تأكيد الاطلاع (فتح المرفق وحده ليس تأكيدًا)، ثم أخضر
@@ -86,7 +86,7 @@ class _ClickHead(QWidget):
 class DistributionGroupCard(QFrame):
     """بطاقة سجل واحد (مكاتبة/إشارة) بنمط بطاقات مركز المتابعة: سطر رأس (النوع، العنوان، عدد المستلمين، الحالة) وسطر مؤشرات،
     وتفتح بزر «المستلمون» لعرض التفاصيل (بالأسماء والجدول والأزرار)."""
-    COLS = ["المستلم", "الحالة", "تاريخ الإضافة", "فتح المرفق", "تأكيد الاطلاع", "الحساب المؤكِّد", "مدة الانتظار"]
+    COLS = ["المستلم", "الحالة", "تاريخ الإضافة", "تأكيد الاطلاع", "الحساب المؤكِّد", "مدة الانتظار"]
 
     def __init__(self, group: dict, expanded: bool = False, on_change=None, view_as: bool = False):
         super().__init__()
@@ -196,22 +196,31 @@ class DistributionGroupCard(QFrame):
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setAlternatingRowColors(True); table.verticalHeader().setVisible(False); table.verticalHeader().setDefaultSectionSize(34)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)       # عمود الحالة كاملًا (نصه طويل)
-        for i, r in enumerate(rows):
-            cancelled = r["state"] == dist_rules.CANCELLED
-            status = r["state_label"]
-            if cancelled and r["cancelled_at"]:
-                status += f" — {fmt_dt(r['cancelled_at'])}"
-            values = [f"{r['target_label']}: {r['target_name']}", status, fmt_dt(r["distributed_at"]) or "—",
-                      f"{fmt_dt(r['opened_at'])} — {r['opened_by']}" if r["opened_at"] else "لم يُفتح",
-                      f"{fmt_dt(r['confirmed_at'])} — {r['confirmed_by']}" if r["confirmed_at"] else "—",
-                      r["confirmed_account"] or "—", workflow.fmt_duration(r["waiting_for"]) if r.get("waiting_for") else ""]
-            for j, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if j == 1:
-                    color_item(item, status_style.GRAY if cancelled else status_style.review_color(r["state"]))
-                table.setItem(i, j, item)
+        self._table_ctrl = ui_table.configure_table(
+            table, "dist_recipients", {0: 210, 1: 165, 2: 145, 3: 145, 4: 190, 5: 125},
+            sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
+        )
+        with self._table_ctrl.populating():
+            for i, r in enumerate(rows):
+                cancelled = r["state"] == dist_rules.CANCELLED
+                status = r["state_label"]
+                if cancelled and r["cancelled_at"]:
+                    status += f" — {fmt_dt(r['cancelled_at'])}"
+                account_name = r.get("confirmed_account_name") or r.get("confirmed_by") or r.get("confirmed_account") or "—"
+                wait_td = r.get("waiting_for")
+                cells = [
+                    (f"{r['target_label']}: {r['target_name']}", ui_table.sort_key_text(f"{r['target_label']}: {r['target_name']}")),
+                    (status, ui_table.sort_key_text(status)),
+                    (fmt_dt(r["distributed_at"]) or "—", ui_table.sort_key_date(r["distributed_at"])),
+                    (fmt_dt(r["confirmed_at"]) if r["confirmed_at"] else "—", ui_table.sort_key_date(r["confirmed_at"])),
+                    (account_name, ui_table.sort_key_text(account_name)),
+                    (workflow.fmt_duration(wait_td) if wait_td else "", ui_table.sort_key_num(wait_td.total_seconds() if wait_td else -1)),
+                ]
+                for j, (text, sk) in enumerate(cells):
+                    item = ui_table.make_item(text, sk, user_data=i if j == 0 else None)
+                    if j == 1:
+                        color_item(item, status_style.GRAY if cancelled else status_style.review_color(r["state"]))
+                    table.setItem(i, j, item)
         table.setMinimumHeight(min(360, 46 + 34 * len(rows)))
         table.itemDoubleClicked.connect(lambda _it: self.show_timeline())
         table.itemSelectionChanged.connect(self._update_buttons)
@@ -231,8 +240,11 @@ class DistributionGroupCard(QFrame):
 
     def _selected(self, silent: bool = False):
         row = self.table.currentRow() if self.filled else -1
-        if 0 <= row < len(self.rows):
-            return self.rows[row]
+        if 0 <= row < self.table.rowCount():
+            first = self.table.item(row, 0)
+            idx = first.data(Qt.ItemDataRole.UserRole) if first is not None else row
+            if isinstance(idx, int) and 0 <= idx < len(self.rows):
+                return self.rows[idx]
         if not silent:
             info(self, "اختر مستلمًا من الجدول أولًا.")
         return None
