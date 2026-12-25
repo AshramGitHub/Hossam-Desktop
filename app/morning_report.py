@@ -296,6 +296,10 @@ def build_html(
         "</td></tr></table><br>",
     ]
 
+    def _rtl_row(cells: list[str]) -> str:
+        """QTextDocument يرسم أعمدة الجدول من اليسار لليمين؛ عكس الخلايا يجعل العمود الأول يظهر على أقصى اليمين عربيًا."""
+        return "".join(reversed(cells))
+
     if show_kpis:
         kpi_cells = [
             f"<td align='center' bgcolor='#fef2f2' style='color:#b91c1c; padding:6pt;'>"
@@ -310,7 +314,7 @@ def build_html(
                 f"<div style='font-size:9pt; font-weight:bold;'>{m['icon']} {m['label']}</div></td>"
             )
         parts.append("<table width='100%' border='1' cellspacing='0' cellpadding='5' style='border-color:#cbd5e1;'><tr>"
-                     + "".join(kpi_cells) + "</tr></table><br>")
+                     + _rtl_row(kpi_cells) + "</tr></table><br>")
 
     for gtype, title, one in chosen_groups:
         raw_rows = data["sections"].get(gtype, [])
@@ -326,39 +330,42 @@ def build_html(
 
         parts.append(
             f"<table width='100%' cellspacing='0' cellpadding='4' border='0' bgcolor='#eef2f7'>"
-            f"<tr><td style='color:#0f2547; font-size:11.5pt; font-weight:bold;'>{escape(title)} ({len(rows)})</td></tr></table>"
+            f"<tr><td align='right' style='color:#0f2547; font-size:11.5pt; font-weight:bold;'>{escape(title)} ({len(rows)})</td></tr></table>"
         )
         if not rows:
             parts.append("<p style='color:#15803d; font-weight:bold;'>✔ لا توجد متأخرات مطابقة للخيارات المحددة في هذا القسم.</p><br>")
             continue
 
         has_branch = gtype in ("department", "person")
-        th_types = "".join(
-            f"<th align='center'>{TYPE_META[tk]['icon']} {TYPE_META[tk]['label']}</th>" for tk in active_types
-        )
+        head_cells = ["<th align='center' width='5%'>#</th>", f"<th align='right'>{escape(one)}</th>"]
+        if has_branch:
+            head_cells.append("<th align='right'>الفرع</th>")
+        head_cells.append("<th align='center' width='10%'>الإجمالي</th>")
+        for tk in active_types:
+            head_cells.append(f"<th align='center'>{TYPE_META[tk]['icon']} {TYPE_META[tk]['label']}</th>")
+
         parts.append(
             "<table width='100%' border='1' cellspacing='0' cellpadding='5'>"
-            "<tr bgcolor='#16315c'><th align='center' width='5%'>#</th><th align='right'>" + escape(one) + "</th>"
-            + ("<th align='right'>الفرع</th>" if has_branch else "")
-            + "<th align='center' width='10%'>الإجمالي</th>" + th_types + "</tr>"
+            "<tr bgcolor='#16315c'>" + _rtl_row(head_cells) + "</tr>"
         )
         for idx, (r, row_tot) in enumerate(rows, 1):
             row_bg = "#ffffff" if idx % 2 else "#f8fafc"
             tot_bg, tot_fg = ("#fef2f2", "#b91c1c") if row_tot else ("#f0fdf4", "#15803d")
-            type_cells = []
+            row_cells = [
+                f"<td align='center'>{idx}</td>",
+                f"<td align='right'><b>{escape(r['name'])}</b></td>",
+            ]
+            if has_branch:
+                row_cells.append(f"<td align='right'>{escape(r['extra'] or '—')}</td>")
+            row_cells.append(f"<td align='center' bgcolor='{tot_bg}' style='color:{tot_fg}; font-weight:bold;'>{row_tot}</td>")
             for tk in active_types:
                 v = r.get(tk, 0)
                 if v:
                     m = TYPE_META[tk]
-                    type_cells.append(f"<td align='center' bgcolor='{m['bg']}' style='color:{m['fg']}; font-weight:bold;'>{v}</td>")
+                    row_cells.append(f"<td align='center' bgcolor='{m['bg']}' style='color:{m['fg']}; font-weight:bold;'>{v}</td>")
                 else:
-                    type_cells.append("<td align='center' class='zero'>—</td>")
-            parts.append(
-                f"<tr bgcolor='{row_bg}'><td align='center'>{idx}</td><td><b>{escape(r['name'])}</b></td>"
-                + (f"<td>{escape(r['extra'] or '—')}</td>" if has_branch else "")
-                + f"<td align='center' bgcolor='{tot_bg}' style='color:{tot_fg}; font-weight:bold;'>{row_tot}</td>"
-                + "".join(type_cells) + "</tr>"
-            )
+                    row_cells.append("<td align='center' class='zero'>—</td>")
+            parts.append(f"<tr bgcolor='{row_bg}'>" + _rtl_row(row_cells) + "</tr>")
         parts.append("</table><br>")
 
         if include_details:
@@ -366,35 +373,42 @@ def build_html(
                 det_items = [it for it in r.get("items", []) if it["type"] in active_types]
                 if not det_items:
                     continue
-                parts.append(f"<p class='det-head'>▸ تفاصيل متأخرات «{escape(r['name'])}» ({len(det_items)} بند):</p>")
+                parts.append(f"<p class='det-head' align='right'>▸ تفاصيل متأخرات «{escape(r['name'])}» ({len(det_items)} بند):</p>")
+                det_heads = [
+                    "<th align='center' width='11%'>النوع</th>",
+                    "<th align='center' width='9%'>الوحدة</th>",
+                    "<th align='center' width='10%'>الرقم</th>",
+                    "<th align='right'>الموضوع / العنوان</th>",
+                    "<th align='center' width='14%'>مدة الانتظار</th>",
+                    "<th align='right' width='16%'>الحالة</th>",
+                ]
                 parts.append(
                     "<table width='100%' border='1' cellspacing='0' cellpadding='4'>"
-                    "<tr bgcolor='#334155'><th align='center' width='11%'>النوع</th><th align='center' width='9%'>الوحدة</th>"
-                    "<th align='center' width='10%'>الرقم</th><th align='right'>الموضوع / العنوان</th>"
-                    "<th align='center' width='14%'>مدة الانتظار</th><th align='right' width='16%'>الحالة</th></tr>"
+                    "<tr bgcolor='#334155'>" + _rtl_row(det_heads) + "</tr>"
                 )
                 for it in det_items:
                     m = TYPE_META[it["type"]]
-                    parts.append(
-                        f"<tr bgcolor='{m['bg']}'>"
-                        f"<td align='center' style='color:{m['fg']}; font-weight:bold;'>{m['icon']} {m['short']}</td>"
-                        f"<td align='center'>{escape(it['kind_label'])}</td>"
-                        f"<td align='center'>{escape(it['number'])}</td>"
-                        f"<td>{escape(it['title'])}</td>"
-                        f"<td align='center'>{escape(it['wait_text'] or '—')}</td>"
-                        f"<td>{escape(it['state_label'])}</td></tr>"
-                    )
+                    det_cells = [
+                        f"<td align='center' style='color:{m['fg']}; font-weight:bold;'>{m['icon']} {m['short']}</td>",
+                        f"<td align='center'>{escape(it['kind_label'])}</td>",
+                        f"<td align='center'>{escape(it['number'])}</td>",
+                        f"<td align='right'>{escape(it['title'])}</td>",
+                        f"<td align='center'>{escape(it['wait_text'] or '—')}</td>",
+                        f"<td align='right'>{escape(it['state_label'])}</td>",
+                    ]
+                    parts.append(f"<tr bgcolor='{m['bg']}'>" + _rtl_row(det_cells) + "</tr>")
                 parts.append("</table><br>")
 
     if show_signature:
         by_txt = escape(data.get("by") or "—")
+        sig_cells = [
+            f"<td align='right' style='font-size:9.5pt;'><b>أُعدّ بمعرفة:</b> {by_txt}</td>",
+            f"<td align='center' style='font-size:9.5pt;'><b>التاريخ:</b> {escape(data['generated_at'].strftime('%d/%m/%Y'))}</td>",
+            "<td align='left' style='font-size:9.5pt;'><b>يعتمد / القائد:</b> ______________________</td>",
+        ]
         parts.append(
             "<br><table width='100%' border='0' cellspacing='0' cellpadding='6' bgcolor='#f8fafc'>"
-            "<tr>"
-            f"<td align='right' style='font-size:9.5pt;'><b>أُعدّ بمعرفة:</b> {by_txt}</td>"
-            f"<td align='center' style='font-size:9.5pt;'><b>التاريخ:</b> {escape(data['generated_at'].strftime('%d/%m/%Y'))}</td>"
-            "<td align='left' style='font-size:9.5pt;'><b>يعتمد / القائد:</b> ______________________</td>"
-            "</tr></table>"
+            "<tr>" + _rtl_row(sig_cells) + "</tr></table>"
         )
 
     parts.append("</body></html>")
