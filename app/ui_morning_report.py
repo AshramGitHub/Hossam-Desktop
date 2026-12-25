@@ -169,12 +169,39 @@ class MorningPdfOptionsDialog(QDialog):
 
         # ---- أزرار التنفيذ
         foot = QHBoxLayout()
+        btn_prev = make_button("👁  معاينة التقرير", self._preview, "gray")
+        foot.addWidget(btn_prev)
         foot.addStretch(1)
         foot.addWidget(make_button("إلغاء", self.reject, "gray"))
         btn_go = make_button("📕  تصدير PDF الآن", self._confirm, "primary")
         btn_go.setDefault(True)
         foot.addWidget(btn_go)
         root.addLayout(foot)
+        self._data: dict | None = None
+
+    def set_data(self, data: dict) -> None:
+        self._data = data
+
+    def _preview(self) -> None:
+        if not self._data:
+            return
+        if not self.chk_selected_only.isChecked() and not any(cb.isChecked() for cb in self.group_checks.values()):
+            info(self, "اختر قسمًا واحدًا على الأقل لمعاينته.")
+            return
+        if not any(cb.isChecked() for cb in self.type_checks.values()):
+            info(self, "اختر نوعًا واحدًا على الأقل من المتأخرات.")
+            return
+        from PySide6.QtWidgets import QTextBrowser
+        prev = QDialog(self)
+        prev.setWindowTitle("معاينة التقرير الصباحي قبل التصدير (PDF)")
+        prev.resize(920, 680)
+        br = QTextBrowser(prev)
+        br.setHtml(mr.build_html(self._data, **self.options()))
+        pl = QVBoxLayout(prev); pl.setContentsMargins(12, 12, 12, 12)
+        pl.addWidget(br, 1)
+        bf = QHBoxLayout(); bf.addStretch(1); bf.addWidget(make_button("إغلاق المعاينة", prev.accept, "gray"))
+        pl.addLayout(bf)
+        prev.exec()
 
     def _pick_current_group(self) -> None:
         self.chk_selected_only.setChecked(False)
@@ -225,7 +252,7 @@ class MorningPdfOptionsDialog(QDialog):
 
 
 class MorningReportView(QWidget):
-    """عرض «التقرير الصباحي — موقف متأخرات المركب» مدمجًا مباشرة داخل مركز المتابعة."""
+    """عرض «التقرير الصباحي — موقف متأخرات المركب» مدمجًا مباشرة داخل مركز المتابعة بتخطيط جانبي واسع (جدول الجهات + تفاصيل الجهة كاملة جنبًا لجنب)."""
     back_requested = Signal()
 
     def __init__(self, parent=None, *, scoped: bool = False, show_back: bool = True):
@@ -237,31 +264,29 @@ class MorningReportView(QWidget):
         self._active_type: str | None = None
         self._kpi_cards: dict[str, _KpiCard] = {}
 
-        # ---- 1) شريط العنوان القيادي المدمج (كحلي + ذهبي)
+        # ---- 1) شريط العنوان القيادي المضغوط (سطر واحد أنيق: كحلي + ذهبي)
         banner = QFrame()
         banner.setObjectName("morningBanner")
         banner.setStyleSheet(
             "QFrame#morningBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0f2547, stop:1 #1b3864);"
-            " border-radius: 12px; border-bottom: 3px solid #d4a017; }"
+            " border-radius: 10px; border-bottom: 3px solid #d4a017; }"
         )
         bl = QHBoxLayout(banner)
-        bl.setContentsMargins(16, 10, 16, 10)
+        bl.setContentsMargins(14, 7, 14, 7)
         bl.setSpacing(10)
 
-        titles = QVBoxLayout(); titles.setSpacing(2)
-        t_lbl = QLabel("☀  التقرير الصباحي — بيان متأخرات المركب")
-        t_lbl.setStyleSheet("color: #ffd27a; font-size: 17px; font-weight: bold; background: transparent;")
-        self.sub = QLabel("بيان شامل مقسّم حسب الأفرع والأقسام والضباط والأعمال الإضافية — اضغط على أي مؤشر للتصفية أو أي صف لعرض تفاصيله.")
+        t_lbl = QLabel("☀  التقرير الصباحي")
+        t_lbl.setStyleSheet("color: #ffd27a; font-size: 16px; font-weight: bold; background: transparent;")
+        self.sub = QLabel("بيان متأخرات المركب")
         self.sub.setStyleSheet("color: #cbd5e1; font-size: 12px; background: transparent;")
-        self.sub.setWordWrap(True)
-        titles.addWidget(t_lbl); titles.addWidget(self.sub)
-        bl.addLayout(titles, 1)
+        bl.addWidget(t_lbl)
+        bl.addWidget(self.sub, 1)
 
         btn_pdf = QPushButton("📕  تصدير PDF (مخصّص)")
         btn_pdf.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_pdf.setStyleSheet(
-            "QPushButton { background: #d4a017; color: #0f2547; border: none; border-radius: 8px; "
-            "padding: 7px 14px; font-weight: bold; font-size: 12.5px; }"
+            "QPushButton { background: #d4a017; color: #0f2547; border: none; border-radius: 7px; "
+            "padding: 6px 13px; font-weight: bold; font-size: 12px; }"
             "QPushButton:hover { background: #e8b931; }"
         )
         btn_pdf.clicked.connect(self.export_pdf)
@@ -270,7 +295,7 @@ class MorningReportView(QWidget):
         btn_xls.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_xls.setStyleSheet(
             "QPushButton { background: rgba(255,255,255,0.14); color: #ffffff; border: 1px solid rgba(255,255,255,0.28); "
-            "border-radius: 8px; padding: 7px 12px; font-weight: bold; font-size: 12.5px; }"
+            "border-radius: 7px; padding: 6px 11px; font-weight: bold; font-size: 12px; }"
             "QPushButton:hover { background: rgba(255,255,255,0.24); }"
         )
         btn_xls.clicked.connect(self.export_excel)
@@ -285,15 +310,15 @@ class MorningReportView(QWidget):
             btn_back = QPushButton("←  العودة لبطاقات المتابعة")
             btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_back.setStyleSheet(
-                "QPushButton { background: rgba(15,23,42,0.35); color: #f8fafc; border: 1px solid rgba(255,255,255,0.22); "
-                "border-radius: 8px; padding: 7px 12px; font-weight: bold; font-size: 12px; }"
-                "QPushButton:hover { background: rgba(15,23,42,0.55); }"
+                "QPushButton { background: rgba(15,23,42,0.38); color: #f8fafc; border: 1px solid rgba(255,255,255,0.24); "
+                "border-radius: 7px; padding: 6px 11px; font-weight: bold; font-size: 12px; }"
+                "QPushButton:hover { background: rgba(15,23,42,0.58); }"
             )
             btn_back.clicked.connect(self.back_requested.emit)
             bl.addWidget(btn_back)
 
-        # ---- 2) بطاقات المؤشرات التفاعلية الـ 5
-        self.kpi_row = QHBoxLayout(); self.kpi_row.setSpacing(10)
+        # ---- 2) بطاقات المؤشرات التفاعلية الـ 5 (مضغوطة وأنيقة)
+        self.kpi_row = QHBoxLayout(); self.kpi_row.setSpacing(8)
         kpi_defs = [
             ("all", "إجمالي المتأخرات", "#b91c1c", "#fef2f2", "#fca5a5", "#dc2626"),
             *[(tk, f"{mr.TYPE_META[tk]['icon']}  {mr.TYPE_META[tk]['label']}",
@@ -302,70 +327,80 @@ class MorningReportView(QWidget):
         ]
         for key, title, fg, bg, border, accent in kpi_defs:
             card = _KpiCard(key, title, 0, fg, bg, border, accent)
+            card.setMaximumHeight(48)
             card.clicked.connect(self._on_kpi_clicked)
             self._kpi_cards[key] = card
             self.kpi_row.addWidget(card, 1)
         self._kpi_cards["all"].set_active(True)
 
-        # ---- 3) بطاقة التبويبات الأربعة + شريط البحث والتصفية المدمج
+        # ---- 3) شريط واحد مدمج: التبويبات الـ 4 + خيار المتأخرين فقط + البحث
         ctrl_card = make_card()
-        cl = QVBoxLayout(ctrl_card); cl.setContentsMargins(12, 8, 12, 8); cl.setSpacing(8)
+        cl = QHBoxLayout(ctrl_card); cl.setContentsMargins(10, 6, 10, 6); cl.setSpacing(10)
         self.segments = SegmentBar([(k, title) for k, title, _one in mr.GROUPS], "branch")
         self.segments.changed.connect(self._render_group)
 
-        bar = QHBoxLayout(); bar.setSpacing(10)
-        self.only_delayed = QCheckBox("عرض من عليه متأخرات فقط")
+        self.only_delayed = QCheckBox("متأخرون فقط")
         self.only_delayed.setChecked(True)
+        self.only_delayed.setToolTip("عرض من عليه متأخرات فقط")
         self.only_delayed.setStyleSheet("font-weight: bold; color: #1e293b;")
         self.only_delayed.toggled.connect(self._render_group)
-
-        self.search = QLineEdit(); self.search.setMinimumHeight(32); self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText("ابحث بالاسم أو الفرع...")
-        self.search.textChanged.connect(self._render_group)
 
         self.type_badge = QPushButton()
         self.type_badge.setCursor(Qt.CursorShape.PointingHandCursor)
         self.type_badge.setVisible(False)
         self.type_badge.clicked.connect(lambda: self._on_kpi_clicked("all"))
 
-        bar.addWidget(self.only_delayed)
-        bar.addWidget(self.type_badge)
-        bar.addWidget(self.search, 1)
-        cl.addWidget(self.segments)
-        cl.addLayout(bar)
+        self.search = QLineEdit(); self.search.setMinimumHeight(30); self.search.setMaximumWidth(240)
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("🔎 ابحث بالاسم أو الفرع...")
+        self.search.textChanged.connect(self._render_group)
 
-        # ---- 4) الجدول الرئيسي داخل بطاقة نظيفة
-        main_card = make_card()
-        ml = QVBoxLayout(main_card); ml.setContentsMargins(10, 8, 10, 8); ml.setSpacing(4)
+        cl.addWidget(self.segments)
+        cl.addStretch(1)
+        cl.addWidget(self.type_badge)
+        cl.addWidget(self.only_delayed)
+        cl.addWidget(self.search)
+
+        # ---- 4) الجدول الرئيسي للجهات (على اليمين بمساحة طولية كاملة)
+        self.main_card = make_card()
+        ml = QVBoxLayout(self.main_card); ml.setContentsMargins(8, 8, 8, 8); ml.setSpacing(4)
+        self.main_title = QLabel("📋  بيان الجهات")
+        self.main_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #0f2547; padding: 0 4px;")
+        ml.addWidget(self.main_title)
+
+        table_qss = (
+            "QTableWidget { border: none; background: #ffffff; selection-background-color: #dbeafe; selection-color: #0f172a; }"
+            "QTableWidget::item { border-bottom: 1px solid #f1f5f9; padding: 3px 5px; }"
+            "QHeaderView::section { background: #f1f5f9; color: #0f2547; font-weight: bold; border: none; "
+            "border-bottom: 2px solid #cbd5e1; padding: 6px 5px; font-size: 12px; }"
+        )
         self.table = QTableWidget(0, 8)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(False); self.table.setShowGrid(False)
-        self.table.verticalHeader().setVisible(False); self.table.verticalHeader().setDefaultSectionSize(38)
-        self.table.setStyleSheet(
-            "QTableWidget { border: none; background: #ffffff; selection-background-color: #dbeafe; selection-color: #0f172a; }"
-            "QTableWidget::item { border-bottom: 1px solid #f1f5f9; padding: 4px 6px; }"
-            "QHeaderView::section { background: #f1f5f9; color: #0f2547; font-weight: bold; border: none; "
-            "border-bottom: 2px solid #cbd5e1; padding: 7px 6px; }"
-        )
+        self.table.verticalHeader().setVisible(False); self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setStyleSheet(table_qss)
         self.table.itemSelectionChanged.connect(self._render_details)
         self._table_ctrl = ui_table.configure_table(
-            self.table, "morning_report_main",
-            {0: 44, 1: 240, 2: 150, 3: 88, 4: 88, 5: 88, 6: 96, 7: 88},
-            sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
+            self.table, "morning_report_main_v2",
+            {0: 36, 1: 180, 2: 110, 3: 66, 4: 60, 5: 60, 6: 68, 7: 60},
+            sortable=True, default_sort=None, stretch_last=False, min_width=34, fit_width=True,
         )
         ml.addWidget(self.table, 1)
 
-        # ---- 5) بطاقة التفاصيل السفلية التفاعلية (ضغطتان لفتح السجل/المرفق)
-        det_card = make_card()
-        dl = QVBoxLayout(det_card); dl.setContentsMargins(12, 8, 12, 8); dl.setSpacing(6)
-        det_head = QHBoxLayout()
-        self.detail_title = QLabel("اختر صفًا من الجدول أعلاه لعرض تفاصيل البنود المتأخرة عليه")
-        self.detail_title.setStyleSheet("font-size: 13.5px; font-weight: bold; color: #0f2547;")
-        det_hint = QLabel("💡 ضغطتان على أي بند لفتح المرفق / التفاصيل")
-        det_hint.setStyleSheet("color: #64748b; font-size: 11.5px;")
-        det_head.addWidget(self.detail_title, 1); det_head.addWidget(det_hint)
+        # ---- 5) بطاقة تفاصيل الجهة المختارة (على اليسار بمساحة طولية كاملة + زر توسيع)
+        self.det_card = make_card()
+        dl = QVBoxLayout(self.det_card); dl.setContentsMargins(10, 8, 10, 8); dl.setSpacing(6)
+        det_head = QHBoxLayout(); det_head.setSpacing(8)
+        self.detail_title = QLabel("اختر جهة من القائمة لعرض تفاصيل متأخراتها بالكامل")
+        self.detail_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #0f2547;")
+        self.detail_title.setWordWrap(True)
+        self.btn_expand = make_button("⛶  توسيع التفاصيل", self._toggle_expand_details, "gray")
+        self.btn_expand.setCheckable(True)
+        self.btn_expand.setToolTip("عرض تفاصيل الجهة المختارة بعرض الشاشة بالكامل")
+        det_head.addWidget(self.detail_title, 1)
+        det_head.addWidget(self.btn_expand)
 
         self.detail_table = QTableWidget(0, 6)
         self.detail_table.setHorizontalHeaderLabels(["النوع", "الوحدة", "الرقم", "الموضوع / العنوان", "مدة الانتظار", "الحالة"])
@@ -374,27 +409,40 @@ class MorningReportView(QWidget):
         self.detail_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.detail_table.setAlternatingRowColors(False); self.detail_table.setShowGrid(False)
         self.detail_table.verticalHeader().setVisible(False); self.detail_table.verticalHeader().setDefaultSectionSize(34)
-        self.detail_table.setStyleSheet(self.table.styleSheet())
+        self.detail_table.setStyleSheet(table_qss)
         self.detail_table.cellDoubleClicked.connect(self._open_detail_row)
         self._detail_ctrl = ui_table.configure_table(
-            self.detail_table, "morning_report_detail",
-            {0: 96, 1: 84, 2: 84, 3: 360, 4: 130, 5: 170},
-            sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
+            self.detail_table, "morning_report_detail_v2",
+            {0: 82, 1: 70, 2: 72, 3: 290, 4: 110, 5: 130},
+            sortable=True, default_sort=None, stretch_last=False, min_width=40, fit_width=True,
         )
-        dl.addLayout(det_head); dl.addWidget(self.detail_table, 1)
+        det_hint = QLabel("💡 ضغطتان على أي بند لفتح المرفق أو تفاصيل الزيارة مباشرةً")
+        det_hint.setStyleSheet("color: #64748b; font-size: 11px;")
+        dl.addLayout(det_head)
+        dl.addWidget(self.detail_table, 1)
+        dl.addWidget(det_hint)
 
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.setHandleWidth(8)
-        split.addWidget(main_card); split.addWidget(det_card)
-        split.setStretchFactor(0, 3); split.setStretchFactor(1, 2)
+        # ---- تخطيط أفقي جنبًا لجنب (قائمة الجهات على اليمين + تفاصيل الجهة كاملة على اليسار)
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.setHandleWidth(8)
+        self.split.addWidget(self.main_card)
+        self.split.addWidget(self.det_card)
+        self.split.setStretchFactor(0, 46)
+        self.split.setStretchFactor(1, 54)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
         lay.addWidget(banner)
         lay.addLayout(self.kpi_row)
         lay.addWidget(ctrl_card)
-        lay.addWidget(split, 1)
+        lay.addWidget(self.split, 1)
+
+    def _toggle_expand_details(self, checked: bool) -> None:
+        self.main_card.setVisible(not checked)
+        self.btn_expand.setText("↩  إظهار قائمة الجهات" if checked else "⛶  توسيع التفاصيل")
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._detail_ctrl._fit)
 
     def _on_kpi_clicked(self, key: str) -> None:
         if key == "all" or self._active_type == key:
@@ -421,7 +469,7 @@ class MorningReportView(QWidget):
         with busy_cursor():
             self.data = mr.collect(scoped=self.scoped)
         dt = self.data["generated_at"].strftime("%d/%m/%Y — %H:%M")
-        self.sub.setText(f"تاريخ ووقت البيان: {dt}  •  اضغط على أي مؤشر للتصفية بالنوع، أو اختر أي صف لعرض تفاصيل متأخراته.")
+        self.sub.setText(f"•  {dt}  •  اضغط على أي مؤشر للتصفية بالنوع، أو اختر أي جهة لعرض كافة تفاصيلها")
         t = self.data["totals"]
         self._kpi_cards["all"].set_value(t["total"])
         for tk in mr.ALL_TYPES:
@@ -445,7 +493,8 @@ class MorningReportView(QWidget):
         if not self.data:
             return
         gtype = self.segments.value()
-        one_label = dict((k, o) for k, _t, o in mr.GROUPS).get(gtype, "الاسم")
+        group_map = {k: (t, o) for k, t, o in mr.GROUPS}
+        g_title, one_label = group_map.get(gtype, ("الجهات", "الاسم"))
         has_branch = gtype in ("department", "person")
         self.table.setHorizontalHeaderLabels(["#", one_label, "الفرع", "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"])
         self.table.setColumnHidden(2, not has_branch)
@@ -464,6 +513,7 @@ class MorningReportView(QWidget):
                     continue
             rows.append(r)
         self._shown_rows = rows
+        self.main_title.setText(f"{g_title} ({len(rows)})")
         bold = QFont(); bold.setBold(True)
         center = Qt.AlignmentFlag.AlignCenter
 
@@ -494,6 +544,7 @@ class MorningReportView(QWidget):
                     if is_bold:
                         it.setFont(bold)
                     self.table.setItem(i, j, it)
+        self._table_ctrl._fit()
         if rows:
             self.table.selectRow(0)
         self._render_details()
@@ -508,8 +559,8 @@ class MorningReportView(QWidget):
         items = [it for it in row["items"] if (self._active_type is None or it["type"] == self._active_type)]
         self._detail_items = items
         self.detail_title.setText(
-            f"تفاصيل متأخرات «{row['name']}» ({len(items)} بند)"
-            + (f"  —  ↩ ردود: {row['reply']}  |  👁 عرض: {row['present']}  |  📬 توزيعات: {row['dist']}  |  🏢 زيارات: {row['visit']}" if items else "  —  ✔ لا توجد متأخرات")
+            f"📌  «{row['name']}» ({len(items)} بند)"
+            + (f"  —  ↩ {row['reply']}  |  👁 {row['present']}  |  📬 {row['dist']}  |  🏢 {row['visit']}" if items else "  —  ✔ لا توجد متأخرات")
         )
         bold = QFont(); bold.setBold(True)
         with self._detail_ctrl.populating():
@@ -532,6 +583,7 @@ class MorningReportView(QWidget):
                     if j == 0:
                         cell.setForeground(QColor(m["fg"])); cell.setFont(bold)
                     self.detail_table.setItem(i, j, cell)
+        self._detail_ctrl._fit()
 
     @safe
     def _open_detail_row(self, row_idx: int, _col: int = 0) -> None:
@@ -567,6 +619,7 @@ class MorningReportView(QWidget):
             only_delayed=self.only_delayed.isChecked(),
             selected_row=self._selected_row_data(),
         )
+        dlg.set_data(self.data)
         if not dlg.exec():
             return
         opts = dlg.options()

@@ -802,11 +802,12 @@ class PendingPage(QWidget):
             cache["voy_rows"] = voy_rows
             cache["voy_has_links"] = True
         if self._morning_mode:
-            for w in (self.active_filters, self.panel_card, self.summary, self.scroll, self.dist_view):
+            for w in (self.segments, self.active_filters, self.panel_card, self.summary, self.scroll, self.dist_view):
                 w.setVisible(False)
             self._ensure_morning_view().setVisible(True)
             self._ensure_morning_view().refresh()
             return
+        self.segments.setVisible(True)
         if self._morning_view is not None:
             self._morning_view.setVisible(False)
         is_dist = seg == "dist"

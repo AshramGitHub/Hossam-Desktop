@@ -256,7 +256,7 @@ def build_html(
     show_signature: bool = True,
     selected_group: str | None = None,
 ) -> str:
-    """HTML عربي RTL منسّق بمستوى عرض قيادي للطباعة أو التصدير إلى PDF حسب ما يختاره المستخدم بالضبط."""
+    """HTML عربي RTL متوافق 100% مع QTextDocument + QPdfWriter (مقاسات pt وألوان bgcolor مضمونة في الـ PDF)."""
     active_types = [t for t in ALL_TYPES if (types is None or t in types)] or list(ALL_TYPES)
     if selected_only is not None:
         chosen_groups = [g for g in GROUPS if g[0] == selected_only[0]]
@@ -274,57 +274,43 @@ def build_html(
     sub_note = custom_title.strip() or "بيان متأخرات المركب مقسّم حسب الجهات والأنواع"
     filtered_total = sum(t.get(k, 0) for k in active_types)
 
+    css = (
+        "body { font-family: 'Cairo', 'Segoe UI', Tahoma, Arial; direction: rtl; color: #0f172a; font-size: 10pt; }"
+        "h1 { color: #ffd27a; font-size: 15pt; margin: 0; }"
+        "h2 { color: #0f2547; font-size: 12pt; margin-top: 12pt; margin-bottom: 4pt; }"
+        "p { margin: 2pt 0; }"
+        "th { color: #ffffff; font-size: 9.5pt; font-weight: bold; }"
+        "td { font-size: 9.5pt; }"
+        ".det-head { color: #0f2547; font-size: 10pt; font-weight: bold; margin-top: 6pt; margin-bottom: 3pt; }"
+        ".zero { color: #94a3b8; }"
+    )
+
     parts = [
-        "<!DOCTYPE html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><style>"
-        "body{font-family:'Segoe UI',Tahoma,Arial;color:#0f172a;font-size:11.5px;margin:14px 18px;background:#ffffff;}"
-        ".banner{background:#0f2547;color:#ffffff;border-radius:10px;padding:12px 16px;border-bottom:3px solid #d4a017;margin-bottom:12px;}"
-        ".banner h1{margin:0 0 3px 0;font-size:18px;color:#ffd27a;text-align:center;letter-spacing:0.3px;}"
-        ".banner .sub{margin:0;font-size:11.5px;color:#e2e8f0;text-align:center;}"
-        ".banner .meta{margin-top:4px;font-size:10.5px;color:#cbd5e1;text-align:center;}"
-        ".kpis{width:100%;border-collapse:separate;border-spacing:6px;margin:0 0 12px 0;}"
-        ".kpi{border:1px solid #cbd5e1;border-radius:8px;padding:7px 6px;text-align:center;}"
-        ".kpi b{font-size:17px;display:block;margin-bottom:1px;}"
-        ".kpi span{font-size:10.5px;font-weight:bold;}"
-        "h2{color:#0f2547;font-size:13.5px;background:#f1f5f9;border-right:4px solid #d4a017;"
-        "padding:5px 10px;border-radius:4px;margin:14px 0 6px 0;page-break-after:avoid;}"
-        "table.tbl{width:100%;border-collapse:collapse;margin-bottom:10px;}"
-        "table.tbl th{background:#16315c;color:#ffffff;padding:6px 7px;text-align:right;font-size:11px;border:1px solid #16315c;}"
-        "table.tbl td{border:1px solid #e2e8f0;padding:5px 7px;font-size:11px;vertical-align:middle;}"
-        "table.tbl tr:nth-child(even){background:#f8fafc;}"
-        ".c{text-align:center;}"
-        ".b-reply{background:#fff7ed;color:#c2410c;font-weight:bold;text-align:center;}"
-        ".b-present{background:#f5f3ff;color:#5b21b6;font-weight:bold;text-align:center;}"
-        ".b-dist{background:#f0f9ff;color:#0369a1;font-weight:bold;text-align:center;}"
-        ".b-visit{background:#f0fdfa;color:#0f766e;font-weight:bold;text-align:center;}"
-        ".b-tot{background:#fef2f2;color:#b91c1c;font-weight:bold;text-align:center;}"
-        ".b-ok{background:#f0fdf4;color:#15803d;font-weight:bold;text-align:center;}"
-        ".zero{color:#94a3b8;text-align:center;}"
-        ".det-box{margin:4px 0 10px 0;page-break-inside:avoid;}"
-        ".det-head{font-size:11.5px;font-weight:bold;color:#14284b;margin:4px 0 4px 0;}"
-        "table.det{width:100%;border-collapse:collapse;margin-bottom:6px;}"
-        "table.det th{background:#e2e8f0;color:#1e293b;padding:4px 6px;font-size:10px;text-align:right;border:1px solid #cbd5e1;}"
-        "table.det td{border:1px solid #e2e8f0;padding:4px 6px;font-size:10px;}"
-        ".sig{width:100%;margin-top:18px;border-top:1px dashed #cbd5e1;padding-top:10px;page-break-inside:avoid;}"
-        ".sig td{font-size:11px;color:#334155;padding:2px 8px;}"
-        "</style></head><body>",
-        "<div class='banner'>"
-        "<h1>☀ التقرير الصباحي — موقف متأخرات المركب</h1>"
-        f"<p class='sub'>{escape(sub_note)}</p>"
-        f"<p class='meta'>سجم القدير &nbsp;|&nbsp; تاريخ ووقت البيان: {escape(dt)}</p>"
-        "</div>",
+        f"<html dir='rtl'><head><meta charset='utf-8'><style>{css}</style></head><body dir='rtl'>",
+        # شريط الرأس القيادي (جدول بـ bgcolor مضمون في QTextDocument)
+        "<table width='100%' cellspacing='0' cellpadding='8' border='0' bgcolor='#0f2547'>"
+        "<tr><td align='center'>"
+        "<div style='font-size:15pt; font-weight:bold; color:#ffd27a;'>☀ التقرير الصباحي — موقف متأخرات المركب</div>"
+        f"<div style='font-size:10pt; color:#e2e8f0; margin-top:2pt;'>{escape(sub_note)}</div>"
+        f"<div style='font-size:9pt; color:#cbd5e1; margin-top:2pt;'>سجم القدير &nbsp;|&nbsp; تاريخ ووقت البيان: {escape(dt)}</div>"
+        "</td></tr></table><br>",
     ]
 
     if show_kpis:
         kpi_cells = [
-            f"<td class='kpi' style='background:#fef2f2;color:#b91c1c;border-color:#fca5a5;'><b>{filtered_total}</b><span>إجمالي المتأخرات</span></td>"
+            f"<td align='center' bgcolor='#fef2f2' style='color:#b91c1c; padding:6pt;'>"
+            f"<div style='font-size:14pt; font-weight:bold;'>{filtered_total}</div>"
+            f"<div style='font-size:9pt; font-weight:bold;'>إجمالي المتأخرات</div></td>"
         ]
         for tk in active_types:
             m = TYPE_META[tk]
             kpi_cells.append(
-                f"<td class='kpi' style='background:{m['bg']};color:{m['fg']};border-color:{m['border']};'>"
-                f"<b>{t.get(tk, 0)}</b><span>{m['icon']} {m['label']}</span></td>"
+                f"<td align='center' bgcolor='{m['bg']}' style='color:{m['fg']}; padding:6pt;'>"
+                f"<div style='font-size:14pt; font-weight:bold;'>{t.get(tk, 0)}</div>"
+                f"<div style='font-size:9pt; font-weight:bold;'>{m['icon']} {m['label']}</div></td>"
             )
-        parts.append("<table class='kpis'><tr>" + "".join(kpi_cells) + "</tr></table>")
+        parts.append("<table width='100%' border='1' cellspacing='0' cellpadding='5' style='border-color:#cbd5e1;'><tr>"
+                     + "".join(kpi_cells) + "</tr></table><br>")
 
     for gtype, title, one in chosen_groups:
         raw_rows = data["sections"].get(gtype, [])
@@ -338,63 +324,76 @@ def build_html(
                 continue
             rows.append((r, row_tot))
 
-        parts.append(f"<h2>{escape(title)} ({len(rows)})</h2>")
+        parts.append(
+            f"<table width='100%' cellspacing='0' cellpadding='4' border='0' bgcolor='#eef2f7'>"
+            f"<tr><td style='color:#0f2547; font-size:11.5pt; font-weight:bold;'>{escape(title)} ({len(rows)})</td></tr></table>"
+        )
         if not rows:
-            parts.append("<p style='color:#15803d;font-weight:bold;margin:4px 8px 10px;'>✔ لا توجد متأخرات مطابقة للخيارات المحددة في هذا القسم.</p>")
+            parts.append("<p style='color:#15803d; font-weight:bold;'>✔ لا توجد متأخرات مطابقة للخيارات المحددة في هذا القسم.</p><br>")
             continue
 
         has_branch = gtype in ("department", "person")
         th_types = "".join(
-            f"<th class='c'>{TYPE_META[tk]['icon']} {TYPE_META[tk]['label']}</th>" for tk in active_types
+            f"<th align='center'>{TYPE_META[tk]['icon']} {TYPE_META[tk]['label']}</th>" for tk in active_types
         )
         parts.append(
-            "<table class='tbl'><thead><tr><th class='c' style='width:30px;'>#</th><th>" + escape(one) + "</th>"
-            + ("<th>الفرع</th>" if has_branch else "")
-            + "<th class='c'>الإجمالي</th>" + th_types + "</tr></thead><tbody>"
+            "<table width='100%' border='1' cellspacing='0' cellpadding='5'>"
+            "<tr bgcolor='#16315c'><th align='center' width='5%'>#</th><th align='right'>" + escape(one) + "</th>"
+            + ("<th align='right'>الفرع</th>" if has_branch else "")
+            + "<th align='center' width='10%'>الإجمالي</th>" + th_types + "</tr>"
         )
         for idx, (r, row_tot) in enumerate(rows, 1):
-            def _cell(val: int, cls: str) -> str:
-                return f"<td class='{cls}'>{val}</td>" if val else "<td class='zero'>—</td>"
-
-            tot_cls = "b-tot" if row_tot else "b-ok"
-            type_cells = "".join(_cell(r.get(tk, 0), f"b-{tk}") for tk in active_types)
+            row_bg = "#ffffff" if idx % 2 else "#f8fafc"
+            tot_bg, tot_fg = ("#fef2f2", "#b91c1c") if row_tot else ("#f0fdf4", "#15803d")
+            type_cells = []
+            for tk in active_types:
+                v = r.get(tk, 0)
+                if v:
+                    m = TYPE_META[tk]
+                    type_cells.append(f"<td align='center' bgcolor='{m['bg']}' style='color:{m['fg']}; font-weight:bold;'>{v}</td>")
+                else:
+                    type_cells.append("<td align='center' class='zero'>—</td>")
             parts.append(
-                f"<tr><td class='c'>{idx}</td><td><b>{escape(r['name'])}</b></td>"
+                f"<tr bgcolor='{row_bg}'><td align='center'>{idx}</td><td><b>{escape(r['name'])}</b></td>"
                 + (f"<td>{escape(r['extra'] or '—')}</td>" if has_branch else "")
-                + f"<td class='{tot_cls}'>{row_tot}</td>" + type_cells + "</tr>"
+                + f"<td align='center' bgcolor='{tot_bg}' style='color:{tot_fg}; font-weight:bold;'>{row_tot}</td>"
+                + "".join(type_cells) + "</tr>"
             )
-        parts.append("</tbody></table>")
+        parts.append("</table><br>")
 
         if include_details:
-            for r, row_tot in rows:
+            for r, _row_tot in rows:
                 det_items = [it for it in r.get("items", []) if it["type"] in active_types]
                 if not det_items:
                     continue
-                parts.append(f"<div class='det-box'><div class='det-head'>▸ تفاصيل متأخرات «{escape(r['name'])}» ({len(det_items)} بند):</div>")
+                parts.append(f"<p class='det-head'>▸ تفاصيل متأخرات «{escape(r['name'])}» ({len(det_items)} بند):</p>")
                 parts.append(
-                    "<table class='det'><thead><tr><th style='width:75px;'>النوع</th><th style='width:65px;'>الوحدة</th>"
-                    "<th style='width:70px;'>الرقم</th><th>الموضوع / العنوان</th><th style='width:95px;'>مدة الانتظار</th><th style='width:115px;'>الحالة</th></tr></thead><tbody>"
+                    "<table width='100%' border='1' cellspacing='0' cellpadding='4'>"
+                    "<tr bgcolor='#334155'><th align='center' width='11%'>النوع</th><th align='center' width='9%'>الوحدة</th>"
+                    "<th align='center' width='10%'>الرقم</th><th align='right'>الموضوع / العنوان</th>"
+                    "<th align='center' width='14%'>مدة الانتظار</th><th align='right' width='16%'>الحالة</th></tr>"
                 )
                 for it in det_items:
                     m = TYPE_META[it["type"]]
                     parts.append(
-                        f"<tr style='background:{m['bg']};'>"
-                        f"<td style='color:{m['fg']};font-weight:bold;text-align:center;'>{m['icon']} {m['short']}</td>"
-                        f"<td class='c'>{escape(it['kind_label'])}</td>"
-                        f"<td class='c'>{escape(it['number'])}</td>"
+                        f"<tr bgcolor='{m['bg']}'>"
+                        f"<td align='center' style='color:{m['fg']}; font-weight:bold;'>{m['icon']} {m['short']}</td>"
+                        f"<td align='center'>{escape(it['kind_label'])}</td>"
+                        f"<td align='center'>{escape(it['number'])}</td>"
                         f"<td>{escape(it['title'])}</td>"
-                        f"<td class='c'>{escape(it['wait_text'] or '—')}</td>"
+                        f"<td align='center'>{escape(it['wait_text'] or '—')}</td>"
                         f"<td>{escape(it['state_label'])}</td></tr>"
                     )
-                parts.append("</tbody></table></div>")
+                parts.append("</table><br>")
 
     if show_signature:
         by_txt = escape(data.get("by") or "—")
         parts.append(
-            "<table class='sig'><tr>"
-            f"<td><b>أُعدّ بمعرفة:</b> {by_txt}</td>"
-            f"<td style='text-align:center;'><b>التاريخ:</b> {escape(data['generated_at'].strftime('%d/%m/%Y'))}</td>"
-            "<td style='text-align:left;'><b>يعتمد / القائد:</b> ________________________</td>"
+            "<br><table width='100%' border='0' cellspacing='0' cellpadding='6' bgcolor='#f8fafc'>"
+            "<tr>"
+            f"<td align='right' style='font-size:9.5pt;'><b>أُعدّ بمعرفة:</b> {by_txt}</td>"
+            f"<td align='center' style='font-size:9.5pt;'><b>التاريخ:</b> {escape(data['generated_at'].strftime('%d/%m/%Y'))}</td>"
+            "<td align='left' style='font-size:9.5pt;'><b>يعتمد / القائد:</b> ______________________</td>"
             "</tr></table>"
         )
 
@@ -415,19 +414,28 @@ def export_pdf(
     show_signature: bool = True,
     selected_group: str | None = None,
 ) -> Path:
-    """تصدير التقرير الصباحي إلى PDF عربي RTL ملوّن ومخصّص جاهز للطباعة والعرض على القائد."""
+    """تصدير التقرير الصباحي إلى PDF عربي RTL عبر QPdfWriter (يعمل بدون طابعة افتراضية وبخطوط واضحة)."""
     security.require("view")
-    from PySide6.QtGui import QPageLayout, QPageSize, QTextDocument
-    from PySide6.QtPrintSupport import QPrinter
+    from PySide6.QtCore import QMarginsF, Qt
+    from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+
     path = reports._unique_path("التقرير_الصباحي_موقف_المركب").with_suffix(".pdf")
     if path.exists():
         path = path.with_name(f"التقرير_الصباحي_موقف_المركب_{clock.now():%Y-%m-%d_%H%M%S}.pdf")
-    printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-    printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-    printer.setOutputFileName(str(path))
-    printer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    printer.setPageOrientation(QPageLayout.Orientation.Portrait)
+
+    writer = QPdfWriter(str(path))
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setPageOrientation(
+        QPageLayout.Orientation.Landscape if include_details else QPageLayout.Orientation.Portrait
+    )
+    writer.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Unit.Millimeter)
+    writer.setTitle("التقرير الصباحي — موقف متأخرات المركب")
+
     doc = QTextDocument()
+    doc.setDefaultFont(QFont(sv.get_app_font(), 10))
+    opt = doc.defaultTextOption()
+    opt.setTextDirection(Qt.LayoutDirection.RightToLeft)
+    doc.setDefaultTextOption(opt)
     doc.setHtml(build_html(
         data,
         only_with_delays=only_with_delays,
@@ -440,6 +448,6 @@ def export_pdf(
         show_signature=show_signature,
         selected_group=selected_group,
     ))
-    doc.print_(printer)
+    doc.print_(writer)
     reports._audit_export("morning_report_pdf", data["totals"]["total"], path)
     return path
