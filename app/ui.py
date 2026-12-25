@@ -3889,34 +3889,56 @@ class BackupPage(QWidget):
         wl.addWidget(wh); wl.addWidget(wexp); wl.addWidget(self.weekly_dir); wl.addWidget(self.weekly_status); wl.addLayout(wrow)
         body.addWidget(weekly_card)
 
-        # ---- صيانة المرفقات ونقل المسارات (فحص الصحة + التحويل لمسار نسبي + استبدال المسار القديم بالجديد)
-        att_card = make_card(); al = QVBoxLayout(att_card); al.setContentsMargins(18, 14, 18, 14); al.setSpacing(8)
+        # ---- صيانة المرفقات ونقل المسارات (فحص الصحة + تصدير Excel + بحث ذكي + التحويل لمسار نسبي + استبدال المسار)
+        att_card = make_card(); al = QVBoxLayout(att_card); al.setContentsMargins(18, 14, 18, 14); al.setSpacing(10)
         ah = QLabel("🔧  صيانة المرفقات ونقل المسارات (للمدير)"); ah.setObjectName("sectionTitle")
-        aexp = QLabel("لفحص المرفقات المكسورة أو تحويل مسارات المرفقات إلى مسارات نسبية بجانب مجلد البرنامج بحيث تعمل تلقائيًا عند نقل البرنامج "
-                      "ومجلد المرفقات معًا إلى السيرفر الأوفلاين. تُؤخذ نسخة احتياطية تلقائية قبل أي تعديل.")
+        aexp = QLabel("لفحص المرفقات المكسورة وتصديرها إلى Excel، أو البحث التلقائي عنها داخل مجلد جديد، أو تحويل مسارات المرفقات إلى مسارات نسبية "
+                      "بجانب مجلد البرنامج بحيث تعمل تلقائيًا عند نقل البرنامج ومجلد المرفقات معًا إلى السيرفر الأوفلاين. تُؤخذ نسخة احتياطية تلقائية قبل أي تعديل.")
         aexp.setWordWrap(True)
         arow1 = FlowLayout(None, 0, 8, 6)
         arow1.addWidget(make_button("🔍  فحص صحة المرفقات", self.check_attachments_health, "primary"))
-        arow1.addWidget(make_button("🔄  تحويل المرفقات بجانب البرنامج إلى مسار نسبي", self.convert_to_relative, "success"))
-        self.att_broken_only = QCheckBox("عرض المفقودة فقط")
-        self.att_broken_only.setChecked(True)
-        self.att_broken_only.toggled.connect(self._render_att_health)
-        arow1.addWidget(self.att_broken_only)
+        arow1.addWidget(make_button("📊  تصدير تقرير Excel", self.export_attachments_health, "success"))
+        arow1.addWidget(make_button("🔎  بحث ذكي عن المفقودة داخل مجلد...", self.smart_relink_folder, "primary"))
+        arow1.addWidget(make_button("🔄  تحويل المرفقات بجانب البرنامج إلى مسار نسبي", self.convert_to_relative, "gray"))
+
+        # شريط فلتر وبحث سريع فوق جدول الصيانة
+        afilt = QHBoxLayout(); afilt.setSpacing(8)
+        self.att_filter = _combo([("المفقودة فقط", "broken"), ("المسارات المطلقة فقط", "absolute"), ("السليمة فقط", "ok"), ("كل المرفقات", "all")])
+        self.att_filter.setMinimumWidth(165)
+        self.att_filter.currentIndexChanged.connect(self._render_att_health)
+        self.att_search = QLineEdit(); self.att_search.setMinimumHeight(32); self.att_search.setClearButtonEnabled(True)
+        self.att_search.setPlaceholderText("ابحث بالرقم أو العنوان أو اسم الملف أو المسار...")
+        self.att_search.textChanged.connect(self._render_att_health)
+        afilt.addWidget(QLabel("عرض:")); afilt.addWidget(self.att_filter); afilt.addWidget(self.att_search, 1)
+
         self.att_health_lbl = QLabel("اضغط «فحص صحة المرفقات» لمعرفة حالة كل مرفقات المكاتبات والإشارات والطلعات.")
         self.att_health_lbl.setWordWrap(True); self.att_health_lbl.setObjectName("pageSub")
+        self._att_health_data: dict | None = None
         self._att_health_items: list[dict] = []
-        self.att_table = QTableWidget(0, 6)
-        self.att_table.setHorizontalHeaderLabels(["الوحدة", "الرقم", "اسم المرفق", "النوع", "الحالة", "المسار المحسوب"])
+        self._att_shown_items: list[dict] = []
+        self.att_table = QTableWidget(0, 7)
+        self.att_table.setHorizontalHeaderLabels(["الوحدة", "الرقم", "العنوان", "اسم المرفق", "نوع المسار", "الحالة", "المسار"])
         self.att_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.att_table.verticalHeader().setVisible(False); self.att_table.setFixedHeight(190)
+        self.att_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.att_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.att_table.setAlternatingRowColors(False); self.att_table.setShowGrid(False)
+        self.att_table.verticalHeader().setVisible(False); self.att_table.verticalHeader().setDefaultSectionSize(34)
+        self.att_table.setMinimumHeight(290)
         self.att_table.setVisible(False)
+        self.att_table.itemDoubleClicked.connect(lambda _it: self._att_open_record())
+        self.att_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.att_table.customContextMenuRequested.connect(self._att_context_menu)
         self._att_table_ctrl = ui_table.configure_table(
-            self.att_table, "maint_attachments", {0: 85, 1: 80, 2: 150, 3: 100, 4: 85, 5: 320},
+            self.att_table, "maint_attachments_v2", {0: 82, 1: 72, 2: 180, 3: 145, 4: 105, 5: 88, 6: 290},
             sortable=True, default_sort=None, stretch_last=False, min_width=44, fit_width=True,
         )
-        # استبدال بداية المسار القديم بالجديد (عند نقل البرنامج والمرفقات إلى مسار جديد على السيرفر)
+
+        # استبدال بداية المسار القديم بالجديد (مع اكتشاف تلقائي لبادئات المسارات المفقودة)
         rel_lbl = QLabel("تغيير مسار مجلد المرفقات (عند النقل من مكان قديم إلى مكان جديد على السيرفر):")
         rel_lbl.setObjectName("fieldLabel")
+        self.detected_roots = QComboBox(); self.detected_roots.setMinimumHeight(32)
+        self.detected_roots.addItem("— اختر مسارًا مفقودًا مكتشفًا تلقائيًا (بعد الفحص) —", "")
+        self.detected_roots.currentIndexChanged.connect(self._pick_detected_root)
         self.old_prefix = QLineEdit(); self.old_prefix.setMinimumHeight(32)
         self.old_prefix.setPlaceholderText(r"بداية المسار القديم، مثال:  G:\Work\المرفقات")
         self.new_prefix = QLineEdit(); self.new_prefix.setMinimumHeight(32)
@@ -3924,6 +3946,7 @@ class BackupPage(QWidget):
         self.relink_as_rel = QCheckBox("حفظ كمسار نسبي بجانب مجلد البرنامج (موصى به للنقل)")
         self.relink_as_rel.setChecked(True)
         pgrid = QFormLayout(); pgrid.setSpacing(6)
+        pgrid.addRow(QLabel("مسارات مكتشفة:"), self.detected_roots)
         pgrid.addRow(QLabel("المسار القديم:"), self.old_prefix)
         new_row = QHBoxLayout(); new_row.setSpacing(6)
         new_row.addWidget(self.new_prefix, 1)
@@ -3932,7 +3955,8 @@ class BackupPage(QWidget):
         arow2 = FlowLayout(None, 0, 8, 6)
         arow2.addWidget(make_button("👁  معاينة التغيير", lambda: self.relink_prefix(False), "gray"))
         arow2.addWidget(make_button("✔  تطبيق تغيير المسارات", lambda: self.relink_prefix(True), "success"))
-        al.addWidget(ah); al.addWidget(aexp); al.addLayout(arow1); al.addWidget(self.att_health_lbl); al.addWidget(self.att_table)
+        al.addWidget(ah); al.addWidget(aexp); al.addLayout(arow1); al.addLayout(afilt)
+        al.addWidget(self.att_health_lbl); al.addWidget(self.att_table)
         al.addWidget(rel_lbl); al.addLayout(pgrid); al.addWidget(self.relink_as_rel); al.addLayout(arow2)
         body.addWidget(att_card)
 
@@ -4090,30 +4114,158 @@ class BackupPage(QWidget):
     def check_attachments_health(self) -> None:
         with busy_cursor():
             res = sv.check_attachments_health()
+            roots = sv.detect_broken_prefixes(res)
+        self._att_health_data = res
         self._att_health_items = res["items"]
+        rel_cnt = sum(1 for x in self._att_health_items if x["mode"] == "نسبي للبرنامج")
+        abs_cnt = sum(1 for x in self._att_health_items if x["mode"] == "مسار مطلق")
         self.att_health_lbl.setText(
-            f"الإجمالي: {res['total']}   |   ✅ سليم: {res['ok']}   |   ❌ مفقود/مكسور: {res['broken']}"
-            + (f"   |   🌐 روابط ويب: {res['urls']}" if res["urls"] else "")
+            f"الإجمالي: {res['total']}   |   ✅ سليم: {res['ok']}   |   ❌ مفقود: {res['broken']}"
+            + (f"   |   🌐 روابط: {res['urls']}" if res["urls"] else "")
+            + f"   |   نسبي: {rel_cnt}   |   مطلق: {abs_cnt}"
         )
         self.att_health_lbl.setStyleSheet("color: #b91c1c; font-weight: bold;" if res["broken"] else "color: #15803d; font-weight: bold;")
+        self.detected_roots.blockSignals(True)
+        self.detected_roots.clear()
+        self.detected_roots.addItem("— اختر مسارًا مفقودًا مكتشفًا تلقائيًا —" if roots else "— لا توجد مسارات مفقودة مكتشفة —", "")
+        for prefix, cnt in roots:
+            self.detected_roots.addItem(f"{prefix}   ({cnt} مرفق)", prefix)
+        self.detected_roots.blockSignals(False)
         self._render_att_health()
+
+    def _pick_detected_root(self) -> None:
+        val = self.detected_roots.currentData()
+        if val:
+            self.old_prefix.setText(val)
 
     def _render_att_health(self) -> None:
         if not self._att_health_items:
             self.att_table.setVisible(False)
             return
-        rows = [x for x in self._att_health_items if (not self.att_broken_only.isChecked()) or x["status"] == "broken"]
-        self.att_table.setVisible(bool(rows))
+        mode = self.att_filter.currentData() or "broken"
+        q = textutil.normalize(self.att_search.text())
+        rows = []
+        for x in self._att_health_items:
+            if mode == "broken" and x["status"] != "broken":
+                continue
+            if mode == "ok" and x["status"] != "ok":
+                continue
+            if mode == "absolute" and x["mode"] != "مسار مطلق":
+                continue
+            if q:
+                hay = textutil.normalize(f"{x['unit']} {x['number']} {x['title']} {x['file_name']} {x['stored']} {x['resolved']}")
+                if not all(w in hay for w in q.split()):
+                    continue
+            rows.append(x)
+        self._att_shown_items = rows
+        self.att_table.setVisible(True)
         with self._att_table_ctrl.populating():
             self.att_table.setRowCount(len(rows))
             for i, x in enumerate(rows):
                 st_txt = "✅ سليم" if x["status"] == "ok" else "🌐 رابط" if x["status"] == "url" else "❌ مفقود"
-                vals = [x["unit"], x["number"], x["file_name"], x["mode"], st_txt, x["resolved"]]
+                vals = [x["unit"], x["number"], x["title"], x["file_name"], x["mode"], st_txt, x["resolved"]]
+                bg = QColor("#fef2f2") if x["status"] == "broken" else QColor("#f0fdf4") if x["status"] == "ok" else None
+                tip = f"العنوان: {x['title']}\nالمسار المخزّن: {x['stored']}\nالمسار المحسوب: {x['resolved']}"
                 for j, v in enumerate(vals):
-                    it = ui_table.make_item(v, ui_table.sort_key_text(v))
-                    if j == 4 and x["status"] == "broken":
+                    it = ui_table.make_item(v, ui_table.sort_key_text(v), user_data=i if j == 0 else None)
+                    if bg is not None:
+                        it.setBackground(bg)
+                    if j == 5 and x["status"] == "broken":
                         it.setForeground(QColor("#b91c1c"))
+                    elif j == 5 and x["status"] == "ok":
+                        it.setForeground(QColor("#15803d"))
+                    if j in (2, 3, 6):
+                        it.setToolTip(tip)
                     self.att_table.setItem(i, j, it)
+
+    def _att_selected(self) -> dict | None:
+        r = self.att_table.currentRow()
+        if r < 0 or r >= self.att_table.rowCount():
+            return None
+        first = self.att_table.item(r, 0)
+        idx = first.data(Qt.ItemDataRole.UserRole) if first is not None else r
+        if isinstance(idx, int) and 0 <= idx < len(self._att_shown_items):
+            return self._att_shown_items[idx]
+        return None
+
+    def _att_context_menu(self, pos) -> None:
+        idx = self.att_table.indexAt(pos)
+        if not idx.isValid():
+            return
+        self.att_table.selectRow(idx.row())
+        item = self._att_selected()
+        if item is None:
+            return
+        menu = QMenu(self)
+        menu.addAction("✏  فتح السجل للتعديل", self._att_open_record)
+        menu.addAction("📌  استخدام مجلده كـ «مسار قديم»", lambda: self._att_use_as_old_prefix(item))
+        menu.addAction("📋  نسخ المسار", lambda: (QApplication.clipboard().setText(item["resolved"]), toast(self, "تم نسخ المسار")))
+        menu.exec(self.att_table.viewport().mapToGlobal(pos))
+
+    def _att_use_as_old_prefix(self, item: dict) -> None:
+        raw = (item.get("resolved") or item.get("stored") or "").strip()
+        if not raw:
+            return
+        is_win = (len(raw) >= 2 and raw[1] == ":") or raw.startswith("\\\\")
+        if is_win:
+            import ntpath
+            folder = ntpath.dirname(raw.replace("/", "\\"))
+        else:
+            folder = str(Path(raw).parent)
+        if folder:
+            self.old_prefix.setText(folder)
+            toast(self, "تم نسخ مجلد المرفق في خانة «المسار القديم»")
+
+    @safe
+    def _att_open_record(self) -> None:
+        item = self._att_selected()
+        if item is None:
+            return
+        if item["kind"] == "voyage":
+            from .ui_voyages import VoyageDialog
+            if VoyageDialog(self.window(), item["record_id"]).exec():
+                self.check_attachments_health()
+            return
+        if CorrespondenceDialog(self.window(), item["record_id"], item["kind"]).exec():
+            self.check_attachments_health()
+
+    @safe
+    def export_attachments_health(self) -> None:
+        with busy_cursor():
+            path = sv.export_attachments_health(self._att_health_data)
+        if ask(self, f"تم تصدير تقرير صيانة المرفقات (Excel) بنجاح:\n{path}\n\nهل تريد فتح الملف الآن؟"):
+            open_target(self, str(path))
+
+    @safe
+    def smart_relink_folder(self) -> None:
+        from .database import BASE_DIR
+        folder = QFileDialog.getExistingDirectory(self, "اختر مجلد المرفقات للبحث التلقائي عن الملفات المفقودة", str(BASE_DIR.parent))
+        if not folder:
+            return
+        to_rel = self.relink_as_rel.isChecked()
+        with busy_cursor():
+            pre = sv.smart_relink_in_folder(folder, to_relative=to_rel, apply=False)
+        if pre["broken_total"] == 0:
+            info(self, "لا توجد مرفقات مفقودة حاليًا! كل المرفقات سليمة 👍")
+            return
+        if pre["matched"] == 0:
+            info(self, f"تم فحص {pre['scanned_files']} ملف داخل المجلد ولم تُعثر على مطابقات وحيدة للمرفقات المفقودة ({pre['broken_total']}).\n"
+                       + (f"ملفات متكررة الاسم (تُركت للأمان): {pre['ambiguous']}" if pre["ambiguous"] else ""))
+            return
+        sample = "\n".join(f"• {dst}" for _src, dst in pre["sample"][:5])
+        msg = (f"تم فحص {pre['scanned_files']} ملف داخل المجلد:\n"
+               f"✅ تم العثور على مطابقة وحيدة ومؤكدة لـ {pre['matched']} مرفق مفقود.\n"
+               f"⚠ ملفات متكررة الاسم (تُركت بدون تعديل للأمان): {pre['ambiguous']}\n"
+               f"❌ لم يُعثر عليها بعد: {pre['not_found']}\n\n"
+               f"أمثلة للملفات التي سيتم ربطها:\n{sample}\n\n"
+               "سيتم حفظ نسخة احتياطية سريعة تلقائيًا ثم ربط الملفات المكتشفة. هل تريد المتابعة؟")
+        if not ask(self, msg):
+            return
+        with busy_cursor():
+            res = sv.smart_relink_in_folder(folder, to_relative=to_rel, apply=True)
+        info(self, f"تم إصلاح وربط {res['matched']} مرفق مفقود بنجاح.\n"
+                   f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
+        self.check_attachments_health()
 
     @safe
     def convert_to_relative(self) -> None:
@@ -4121,7 +4273,7 @@ class BackupPage(QWidget):
             pre = sv.convert_attachments_to_relative(apply=False)
         if pre["matched"] == 0:
             info(self, "لا توجد مرفقات ذات مسار مطلق داخل مجلد البرنامج أو بجانبه تحتاج إلى تحويل.\n"
-                       "إذا كانت المرفقات بمسار قديم مختلف، استخدم «تغيير مسار مجلد المرفقات» بالأسفل.")
+                       "إذا كانت المرفقات بمسار قديم مختلف، استخدم «تغيير مسار مجلد المرفقات» أو «بحث ذكي داخل مجلد».")
             return
         if not ask(self, f"تم العثور على {pre['matched']} مرفق بجانب/داخل مجلد البرنامج (منها {pre['exists_after']} موجود فعليًا).\n"
                          "سيتم تحويلها إلى مسارات نسبية (تعمل تلقائيًا عند نقل البرنامج ومجلد المرفقات معًا لأي سيرفر أو جهاز)، "
@@ -4146,7 +4298,7 @@ class BackupPage(QWidget):
         with busy_cursor():
             pre = sv.relink_attachments_prefix(old_p, new_p, to_relative=to_rel, apply=False)
         if pre["matched"] == 0:
-            info(self, "لم يطابق أي مرفق بداية المسار القديم المكتوبة.\nتأكد من كتابة بداية المسار كما تظهر في «فحص صحة المرفقات».")
+            info(self, "لم يطابق أي مرفق بداية المسار القديم المكتوبة.\nاختر أحد «المسارات المكتشفة» أو انسخ المسار من الجدول.")
             return
         sample_lines = "\n".join(f"• {'✅' if ok else '❌'} {dst}" for _src, dst, ok in pre["sample"][:5])
         msg = (f"المرفقات المطابقة: {pre['matched']}\n"

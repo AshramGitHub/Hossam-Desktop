@@ -2816,6 +2816,160 @@ def relink_attachments_prefix(old_prefix: str, new_prefix: str, *, to_relative: 
             "backup": backup, "sample": [(c[2], c[5], _path_exists(c[5])) for c in changes[:8]]}
 
 
+def export_attachments_health(health: dict | None = None) -> Path:
+    """تصدير تقرير فحص صحة المرفقات إلى Excel منسّق (ملخص + المفقودة + كل المرفقات) للمراجعة السهلة."""
+    require("backup")
+    from . import reports
+    data = health or check_attachments_health()
+    items = data["items"]
+    pd = reports._pd()
+
+    def _rows(src: list[dict]) -> list[dict]:
+        return [{
+            "الوحدة": x["unit"],
+            "الرقم": x["number"],
+            "العنوان": x["title"],
+            "اسم المرفق": x["file_name"],
+            "نوع المسار": x["mode"],
+            "الحالة": "سليم" if x["status"] == "ok" else "رابط ويب" if x["status"] == "url" else "مفقود / مكسور",
+            "المسار المخزّن": x["stored"],
+            "المسار المحسوب": x["resolved"],
+            "ملاحظة": x.get("error", ""),
+        } for x in src]
+
+    broken = [x for x in items if x["status"] == "broken"]
+    rel_cnt = sum(1 for x in items if x["mode"] == "نسبي للبرنامج")
+    abs_cnt = sum(1 for x in items if x["mode"] == "مسار مطلق")
+    summary = pd.DataFrame([
+        {"البيان": "إجمالي المرفقات", "العدد": data["total"]},
+        {"البيان": "السليمة (تفتح بنجاح)", "العدد": data["ok"]},
+        {"البيان": "المفقودة / المكسورة", "العدد": data["broken"]},
+        {"البيان": "روابط الإنترنت", "العدد": data["urls"]},
+        {"البيان": "مسارات نسبية للبرنامج (جاهزة للنقل)", "العدد": rel_cnt},
+        {"البيان": "مسارات مطلقة (تحتاج تحويل قبل النقل)", "العدد": abs_cnt},
+        {"البيان": "وقت الفحص", "العدد": clock.now().strftime("%d/%m/%Y %H:%M")},
+    ])
+    sheets = {"ملخص الفحص": summary}
+    if broken:
+        sheets["المرفقات المفقودة"] = pd.DataFrame(_rows(broken))
+    sheets["كل المرفقات"] = pd.DataFrame(_rows(items)) if items else pd.DataFrame(columns=["الوحدة", "الرقم", "العنوان", "اسم المرفق", "نوع المسار", "الحالة", "المسار المخزّن", "المسار المحسوب", "ملاحظة"])
+    path = reports._unique_path("صيانة_المرفقات")
+    reports._write(path, sheets)
+    reports._audit_export("attachments_health", len(items), path)
+    return path
+
+
+def detect_broken_prefixes(health: dict | None = None) -> list[tuple[str, int]]:
+    """يحلّل المرفقات المفقودة ويقترح بدايات المجلدات القديمة الأكثر تكرارًا (مثل G:\\Work\\المرفقات) لتسهيل النقل بدون كتابة يدوية."""
+    require("backup")
+    from collections import Counter
+    data = health or check_attachments_health()
+    counts: Counter = Counter()
+    for x in data["items"]:
+        if x["status"] != "broken":
+            continue
+        raw = (x["resolved"] or x["stored"] or "").strip()
+        if not raw or links.is_url(raw):
+            continue
+        is_win = (len(raw) >= 2 and raw[1] == ":") or raw.startswith("\\\\")
+        if is_win:
+            import ntpath
+            parent = ntpath.dirname(raw.replace("/", "\\"))
+            if not parent:
+                continue
+            drive, rest = ntpath.splitdrive(parent)
+            parts = [p for p in rest.split("\\") if p]
+            # نضيف المجلد المباشر، وكذلك أول مستويين بعد القرص/الشير لتسهيل اختيار الجذر المشترك
+            cands = {parent}
+            if drive and len(parts) >= 2:
+                cands.add(drive + "\\" + "\\".join(parts[:2]))
+            if drive and len(parts) >= 1:
+                cands.add(drive + "\\" + parts[0])
+            for c in cands:
+                counts[c] += 1
+        else:
+            parent = str(Path(raw).parent)
+            if parent and parent != "/":
+                counts[parent] += 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0])))[:15]
+
+
+def smart_relink_in_folder(search_folder: str | Path, *, to_relative: bool = True, apply: bool = False) -> dict:
+    """يبحث تلقائيًا عن المرفقات المفقودة داخل مجلد تختاره (وكل مجلداته الفرعية) بالمطابقة الدقيقة لاسم الملف والامتداد.
+    لا يربط الملف إلا إذا وُجدت مطابقة وحيدة غير ملتبسة. يحفظ نسخة احتياطية قبل التنفيذ."""
+    require("backup")
+    root = Path(str(search_folder or "").strip())
+    if not root.is_dir():
+        raise AppError("المجلد المختار غير موجود.")
+    index: dict[str, list[Path]] = {}
+    scanned = 0
+    for dirpath, _dirs, files in os.walk(root):
+        for fn in files:
+            scanned += 1
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in links.ALLOWED_EXTENSIONS:
+                continue
+            index.setdefault(fn.lower(), []).append(Path(dirpath) / fn)
+
+    health = check_attachments_health()
+    broken = [x for x in health["items"] if x["status"] == "broken"]
+    matched: list[tuple] = []
+    ambiguous = 0
+    not_found = 0
+    for x in broken:
+        raw = (x["resolved"] or x["stored"] or "").strip()
+        base_name = os.path.basename(raw.replace("\\", "/")) or (x["file_name"] or "").strip()
+        if not base_name:
+            not_found += 1
+            continue
+        hits = index.get(base_name.lower(), [])
+        if len(hits) == 1:
+            found_str = str(hits[0].resolve())
+            new_store, new_val = "", found_str
+            if x["kind"] == "voyage":
+                if to_relative:
+                    rel = astore.to_relative_to_app(found_str)
+                    if rel is not None:
+                        new_val = rel if rel.startswith("../") else "./" + rel
+            else:
+                if to_relative:
+                    rel = astore.to_relative_to_app(found_str)
+                    if rel is not None:
+                        new_store, new_val = astore.STORE_RELATIVE, rel
+                if not new_store:
+                    hit = astore.classify_link(found_str)
+                    if hit is not None:
+                        new_store, new_val = hit
+            matched.append((x["kind"], x["att_id"], raw, new_store, new_val, found_str))
+        elif len(hits) > 1:
+            ambiguous += 1
+        else:
+            not_found += 1
+
+    backup = None
+    if apply and matched:
+        backup = quick_backup()
+        with Session() as s, s.begin():
+            for kind, row_id, _old, new_store, new_val, _found in matched:
+                if kind == "voyage":
+                    from .database import Voyage
+                    v = s.get(Voyage, row_id)
+                    if v is not None:
+                        v.crew_list_link = new_val
+                else:
+                    att = s.get(_spec(kind)["attachment"], row_id)
+                    if att is not None:
+                        att.store = new_store
+                        att.file_path = new_val
+            _audit(s, "attachments_smart_relink", "maintenance", None,
+                   {"المجلد": str(root), "المصلح": len(matched), "ملتبس": ambiguous, "غير موجود": not_found})
+    return {
+        "applied": apply, "scanned_files": scanned, "broken_total": len(broken),
+        "matched": len(matched), "ambiguous": ambiguous, "not_found": not_found,
+        "backup": backup, "sample": [(m[2], m[5]) for m in matched[:8]],
+    }
+
+
 def available_years(kind: str | None = None) -> list[int]:
     """السنوات الموجودة فعليًا في المكاتبات/الإشارات (مرتبة تنازليًا) لفلتر السنة السريع."""
     require("view")
@@ -2828,4 +2982,5 @@ def available_years(kind: str | None = None) -> list[int]:
                 if d is not None:
                     years.add(d.year)
     return sorted(years, reverse=True)
+
 
