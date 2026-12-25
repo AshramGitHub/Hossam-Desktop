@@ -4288,7 +4288,9 @@ class BackupPage(QWidget):
         with busy_cursor():
             path = sv.export_attachments_health(self._att_health_data)
         if ask(self, f"تم تصدير تقرير صيانة المرفقات (Excel) بنجاح:\n{path}\n\nهل تريد فتح الملف الآن؟"):
-            open_target(self, str(path))
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     @safe
     def smart_relink_folder(self) -> None:
