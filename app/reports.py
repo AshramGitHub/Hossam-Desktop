@@ -228,6 +228,11 @@ def _split_sort(sort: str) -> tuple[str, bool]:
 
 
 def _sql_order(R, A, fk: str, kind: str, key: str, desc: bool):
+    if key == "date":
+        return (R.date.desc(), R.created_at.desc(), R.id.desc()) if desc else (R.date.asc(), R.created_at.asc(), R.id.asc())
+    if key == "received":
+        return ((R.received_at.desc(), R.received_time.desc(), R.created_at.desc(), R.id.desc()) if desc
+                else (R.received_at.asc(), R.received_time.asc(), R.created_at.asc(), R.id.asc()))
     importance = case((R.importance == "عاجلة", 0), (R.importance == "مهمة", 1), else_=2)
     expr = {"id": R.id, "type": R.type, "number": func.ar_nat(R.number), "date": R.date,
             "received": R.received_at, "seen": R.seen_by_co, "title": func.ar_norm(R.title),
@@ -250,9 +255,9 @@ def _py_sort_key(r, wf: WF, key: str):
     if key == "number":
         return textutil.nat_key(r.number)
     if key == "date":
-        return r.date
+        return (r.date or date.min, r.created_at or datetime.min)
     if key == "received":
-        return r.received_at or datetime.min
+        return (r.received_at or datetime.min, r.received_time or time.min, r.created_at or datetime.min)
     if key == "seen":
         return bool(r.seen_by_co)
     if key == "title":

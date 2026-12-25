@@ -666,8 +666,13 @@ class DateRangeFilter(QWidget):
         self.changed.emit()
 
     def values(self) -> tuple[date | None, date | None]:
-        if self.combo.currentData() == "all":
+        key = self.combo.currentData()
+        if key == "all":
             return None, None
+        if key != "custom":
+            rng = self._range(key)
+            if rng:
+                return rng
         a, b = py_date(self.edit_from.date()), py_date(self.edit_to.date())
         return (a, b) if a <= b else (b, a)
 
@@ -2677,9 +2682,7 @@ class ListPage(QWidget):
                     header.moveSection(cur_visual, visual_idx)
         else:
             header.moveSection(header.visualIndex(self.FAV_COL), 1)            # عمود المفضلة يظهر بعد # مباشرة (الإضافة منطقيًا في الآخر حفاظًا على الإعدادات المحفوظة)
-        saved_sort = _state_get("sort", kind, None)
-        if isinstance(saved_sort, list) and len(saved_sort) == 2 and isinstance(saved_sort[0], int) and 0 <= saved_sort[0] < len(self.cols):
-            self.sort_col, self.sort_desc = saved_sort[0], bool(saved_sort[1])
+        self.sort_col, self.sort_desc = self.col["date"], True        # دائمًا عند الفتح: التاريخ الأحدث أولًا
         header.sectionClicked.connect(self._header_clicked)
         header.sectionResized.connect(lambda *_a: self.width_timer.start())
         header.sectionMoved.connect(lambda *_a: self.width_timer.start())
@@ -2778,7 +2781,6 @@ class ListPage(QWidget):
         else:
             self.sort_col, self.sort_desc = col, self.sort_keys[col] in ("date", "received")      # التواريخ: الضغطة الأولى = الأحدث أولًا
         self._show_sort_arrow()
-        _state_set("sort", self.kind, [self.sort_col, self.sort_desc])
         self._from_start()
 
     def _auto_hidden(self) -> set[int]:
@@ -2839,6 +2841,7 @@ class ListPage(QWidget):
         """بحث/فلتر/ترتيب/نطاق جديد: نبدأ من أحدث/أول النتائج (على كل البيانات في قاعدة البيانات لا المحمّل فقط)."""
         self.rows = []
         self.refresh()
+        self.table.verticalScrollBar().setValue(0)
 
     MAX_RELOAD = 2000                                  # أقصى عدد صفوف تُعاد قراءتها عند التحديث التلقائي (التحميل التدريجي يكمل بعدها عند التمرير)
 
@@ -3154,7 +3157,7 @@ class ListPage(QWidget):
     def add_item(self) -> None:
         security.require("create")
         if exec_dialog(CorrespondenceDialog(self.window(), None, self.kind)):
-            self.refresh(True); self.changed.emit()
+            self._from_start(); self.changed.emit()
 
     @safe
     def edit_item(self) -> None:
