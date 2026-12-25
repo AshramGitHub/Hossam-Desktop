@@ -2,6 +2,8 @@
 المرفق ثم تأكيد الاطلاع. كل فحص الصلاحية في distribution.py (طبقة الخدمات)؛ الواجهة تعرض فقط."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -208,13 +210,24 @@ class DistributionGroupCard(QFrame):
                     status += f" — {fmt_dt(r['cancelled_at'])}"
                 account_name = r.get("confirmed_account_name") or r.get("confirmed_by") or r.get("confirmed_account") or "—"
                 wait_td = r.get("waiting_for")
+                if wait_td is None and r.get("confirmed_at") and r.get("distributed_at"):
+                    wait_td = max(r["confirmed_at"] - r["distributed_at"], timedelta(0))
+                if wait_td is None:
+                    wait_text, wait_sec = "—", -1.0
+                else:
+                    wait_sec = max(wait_td.total_seconds(), 0.0)
+                    if wait_sec < 3600:
+                        mins = int(wait_sec // 60)
+                        wait_text = f"{mins} دقيقة" if mins >= 1 else "أقل من دقيقة"
+                    else:
+                        wait_text = workflow.fmt_duration(wait_td)
                 cells = [
                     (f"{r['target_label']}: {r['target_name']}", ui_table.sort_key_text(f"{r['target_label']}: {r['target_name']}")),
                     (status, ui_table.sort_key_text(status)),
                     (fmt_dt(r["distributed_at"]) or "—", ui_table.sort_key_date(r["distributed_at"])),
                     (fmt_dt(r["confirmed_at"]) if r["confirmed_at"] else "—", ui_table.sort_key_date(r["confirmed_at"])),
                     (account_name, ui_table.sort_key_text(account_name)),
-                    (workflow.fmt_duration(wait_td) if wait_td else "", ui_table.sort_key_num(wait_td.total_seconds() if wait_td else -1)),
+                    (wait_text, ui_table.sort_key_num(wait_sec)),
                 ]
                 for j, (text, sk) in enumerate(cells):
                     item = ui_table.make_item(text, sk, user_data=i if j == 0 else None)
