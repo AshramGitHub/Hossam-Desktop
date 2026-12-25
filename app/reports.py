@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from . import attachment_store as astore, clock, textutil, workflow
 from .database import (EXPORT_DIR, KINDS, Branch, Department, Entity, Person, Presentation, RecordEntity, RecordLink,
-                       RecordTarget, Session, Position)
+                       RecordOpen, RecordTarget, Session, Position)
 from .security import AppError, require
 from .workflow import COMPLETED, MISSING, NOT_REQUIRED, OVERDUE, Eval
 
@@ -161,9 +161,9 @@ def _apply_sql(query, R, A, fk: str, kind: str, f: Filters):
         query = query.where(R.id.in_(select(RecordEntity.record_id).where(
             RecordEntity.kind == kind, RecordEntity.role == "recipient", RecordEntity.entity_id == f.recipient_entity_id)))
     if f.seen == "unseen":
-        query = query.where(R.seen_by_co.is_(False))
+        query = query.where(~_seen_predicate(R, kind))
     elif f.seen == "seen":
-        query = query.where(R.seen_by_co.is_(True))
+        query = query.where(_seen_predicate(R, kind))
     if f.intended_entity_id:                                     # الجهة الوارد إليها: جهات متعددة عبر جدول الربط (+ الحقلان القديمان)
         query = query.where(R.type == "وارد", or_(
             R.id.in_(select(RecordEntity.record_id).where(
@@ -482,15 +482,27 @@ def search_records(f: Filters, kind: str = "correspondence", sort: str = "date_d
                             sum(1 for r in matched if r.id in approx))
 
 
+def _seen_predicate(R, kind: str):
+    """شرط «تم الاطلاع» في شريط الجديد / Seen / الكل:
+    - لحساب القائد (is_commander): يعتمد على R.seen_by_co (اطلاع القائد كما هو بلا تغيير).
+    - لباقي الحسابات: يعتمد على فتح هذا الحساب للمرفق (RecordOpen) بشكل مستقل لكل حساب."""
+    from . import security as sec, services as sv
+    me = sec.current()
+    if me is None or sv.is_current_commander():
+        return R.seen_by_co.is_(True)
+    return exists(select(RecordOpen.id).where(
+        RecordOpen.kind == kind, RecordOpen.record_id == R.id, RecordOpen.username == me.username))
+
+
 def seen_counts(f: Filters, kind: str) -> dict:
-    """أعداد «الجديد / شاهدها القائد / الكل» بنفس الفلاتر الحالية (بدون فلتر الاطلاع نفسه) لشريط الاطلاع."""
+    """أعداد «الجديد / Seen (أو Seen by CO للقائد) / الكل» بنفس الفلاتر الحالية (بدون فلتر الاطلاع نفسه) لشريط الاطلاع."""
     require("view")
     spec = _spec(kind)
     R, A, fk = spec["record"], spec["attachment"], spec["fk"]
     base = _apply_sql(select(R.id).where(R.is_deleted.is_(False)), R, A, fk, kind, replace(f, seen="", text=""))
     with Session() as s:
         total = s.scalar(select(func.count()).select_from(base.subquery())) or 0
-        unseen = s.scalar(select(func.count()).select_from(base.where(R.seen_by_co.is_(False)).subquery())) or 0
+        unseen = s.scalar(select(func.count()).select_from(base.where(~_seen_predicate(R, kind)).subquery())) or 0
     return {"unseen": unseen, "seen": total - unseen, "all": total}
 
 

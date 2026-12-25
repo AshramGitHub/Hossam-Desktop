@@ -685,21 +685,27 @@ class DateRangeFilter(QWidget):
 
 
 def _tracks_unseen() -> bool:
-    """من يعنيه «الجديد (لم يشاهده القائد)»: المدير كما كان، والقائد ولو لم يكن مديرًا."""
-    return security.can("mark_seen") or sv.is_current_commander()
+    """كل حساب يتتبّع السجلات الجديدة الخاصة به (القائد عبر Seen by CO، وباقي الحسابات عبر Seen بفتح المرفق)."""
+    return True
 
 
 class SeenBar(QWidget):
-    """شريط اختيار: 🆕 الجديد (لم يشاهده القائد) | ✔ Seen by CO | 📚 الكل — بأعدادها. الافتراضي للمدير «الجديد» ولغيره «الكل»."""
+    """شريط اختيار: 🆕 الجديد | ✔ Seen by CO (للقائد) أو ✔ Seen (لبقية الحسابات) | 📚 الكل — بأعدادها."""
     changed = Signal()
     OPTIONS = [("unseen", "🆕  الجديد"), ("seen", "✔  Seen by CO"), ("all", "📚  الكل")]
 
+    @staticmethod
+    def _current_options() -> list[tuple[str, str]]:
+        seen_label = "✔  Seen by CO" if sv.is_current_commander() else "✔  Seen"
+        return [("unseen", "🆕  الجديد"), ("seen", seen_label), ("all", "📚  الكل")]
+
     def __init__(self, default: str | None = None):
         super().__init__()
+        self._options = self._current_options()
         self.buttons: dict[str, QPushButton] = {}
         self._value = default or ("unseen" if _tracks_unseen() else "all")
         row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(0)
-        for key, text in self.OPTIONS:
+        for key, text in self._options:
             b = QPushButton(text); b.setCheckable(True); b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setMinimumHeight(38)
             b.clicked.connect(lambda _c=False, k=key: self.set_value(k))
@@ -732,7 +738,8 @@ class SeenBar(QWidget):
             self.changed.emit()
 
     def set_counts(self, counts: dict) -> None:
-        for key, text in self.OPTIONS:
+        self._options = self._current_options()
+        for key, text in self._options:
             self.buttons[key].setText(f"{text}\u200f  ({counts.get(key, 0)})")
 
 
@@ -2607,7 +2614,7 @@ class ListPage(QWidget):
     # (المعرّف، العنوان، مفتاح الترتيب، العرض)
     COLUMNS = [("id", "#", "id", 40), ("type", "النوع", "type", 55), ("number", "رقم المكاتبة", "number", 100),
                ("date", "تاريخ المكاتبة", "date", 115), ("received", "تاريخ الاستلام", "received", 115),
-               ("title", "العنوان", "title", 200), ("seen", "الاطلاع", "seen", 125),
+               ("title", "العنوان", "title", 200), ("seen", "الاطلاع بواسطة القائد", "seen", 155),
                ("from", "الجهة الوارد منها", "from", 145), ("directed", "الجهة الوارد إليها", "directed", 150),
                ("to", "الجهة الصادر إليها", "to", 145),
                ("response", "الرد", "response", 175), ("responsible", "المسؤول عن الرد", "response", 210),
