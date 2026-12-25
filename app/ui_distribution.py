@@ -94,11 +94,13 @@ class DistributionGroupCard(QFrame):
         self.key = (group["kind"], group["record_id"])
         label, color, bg = KIND_STYLE[group["kind"]]
         st = group["stats"]
-        # حالة الحساب الحالي على هذه التوزيعة (لو موجّهة إليه): لم يتم الاطلاع (أحمر + مدة التأخير) أو تم الاطلاع (أخضر). غير ذلك: حالة التوزيعة كلها.
+        # في نطاق «ما يخص حسابي فقط»: نعرض حالة الحساب الحالي (تم الاطلاع / لم يتم الاطلاع + مدة التأخير).
+        # في نطاق «عرض جميع البيانات» (أو عرض حساب شخص): نعرض الحالة الإجمالية لكل المستلمين حتى لا تظهر «تم الاطلاع» وهناك فرع/مستلم لم يطلع بعد.
+        from . import viewscope
         mine = [r for r in group["rows"] if r.get("mine") and r["state"] != dist_rules.CANCELLED] if not view_as else []
         pending_mine = [r for r in mine if r["state"] != dist_rules.CONFIRMED]
         self.is_mine = bool(mine)
-        if mine:
+        if mine and viewscope.get_mode() != viewscope.ALL:
             state_text, state_color = ("⏳ لم يتم الاطلاع", LATE_RED) if pending_mine else ("✔ تم الاطلاع", status_style.GREEN)
             waits = [r["waiting_for"] for r in pending_mine if r.get("waiting_for")]
             delay = f"متأخر منذ {workflow.fmt_duration(max(waits))}" if waits else ""
