@@ -52,11 +52,11 @@ class AccountCard(QFrame):
         self.setStyleSheet("QFrame#accountCard { background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; }")
         self.setFixedHeight(PILL_HEIGHT)
         self.setMinimumWidth(145)
-        icon = QLabel("👤"); icon.setStyleSheet("background: transparent; border: none; font-size: 14px;")
-        self.name = ElideLabel("", "color: #14284b; font-size: 13px; font-weight: bold; background: transparent; border: none;")
+        icon = QLabel("👤"); icon.setStyleSheet("QLabel { background: transparent; border: none; font-size: 14px; }")
+        self.name = ElideLabel("", "QLabel { color: #14284b; font-size: 13px; font-weight: bold; background: transparent; border: none; }")
         self.role = QLabel()
         self.role.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)          # الدور لا يُقص؛ الاسم هو الذي يُقتطع
-        self.role.setStyleSheet("color: #475569; font-size: 12px; background: transparent; border: none;")
+        self.role.setStyleSheet("QLabel { color: #475569; font-size: 12px; background: transparent; border: none; }")
         lay = QHBoxLayout(self); lay.setContentsMargins(10, 0, 10, 0); lay.setSpacing(6)
         lay.addWidget(icon); lay.addWidget(self.name, 1); lay.addWidget(self.role)
 
@@ -82,16 +82,16 @@ class InfoCard(QFrame):
         self.setFixedHeight(PILL_HEIGHT)
         self.setMinimumWidth(min_width)
         self.value_color = value_color
-        self.caption = QLabel(caption); self.caption.setStyleSheet("color: #64748b; font-size: 11px; background: transparent; border: none;")
+        self.caption = QLabel(caption); self.caption.setStyleSheet("QLabel { color: #64748b; font-size: 11px; background: transparent; border: none; }")
         self.caption.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        self.value = ElideLabel("", "font-size: 13px; font-weight: bold; background: transparent; border: none;")
+        self.value = ElideLabel("", "QLabel { font-size: 13px; font-weight: bold; background: transparent; border: none; }")
         lay = QHBoxLayout(self); lay.setContentsMargins(10, 0, 10, 0); lay.setSpacing(5)
         lay.addWidget(self.caption); lay.addWidget(self.value, 1)
 
     def set_value(self, text: str, muted: bool = False, tooltip: str = "") -> None:
         self.value.setText(text)
         color = MUTED if muted else self.value_color
-        self.value.setStyleSheet(f"font-size: 13px; font-weight: bold; background: transparent; border: none; color: {color};")
+        self.value.setStyleSheet(f"QLabel {{ font-size: 13px; font-weight: bold; background: transparent; border: none; color: {color}; }}")
         self.value.setToolTip(tooltip or text)
 
 
@@ -99,7 +99,7 @@ class ChipsCard(QFrame):
     """الأعمال الإضافية: «العمل الإضافي:» ثم كل الأعمال كاملة (Chips) دون اختصار «+N» ودون الاعتماد على Tooltip. لو ضاق العرض تلتف الأعمال إلى سطر آخر
     منظم داخل نفس البطاقة (FlowLayout)، فيزيد ارتفاع البطاقة بقدر الحاجة فقط."""
 
-    CHIP = "background: #e0e7ff; color: #1e3a8a; border: 1px solid #c7d2fe; border-radius: 8px; padding: 0 8px; font-size: 11px; font-weight: bold;"
+    CHIP = "QLabel { background: #e0e7ff; color: #1e3a8a; border: 1px solid #c7d2fe; border-radius: 8px; padding: 0 8px; font-size: 11px; font-weight: bold; }"
     CHIP_H = 22
 
     def __init__(self):
@@ -109,7 +109,7 @@ class ChipsCard(QFrame):
         self.setMinimumHeight(PILL_HEIGHT)
         self.setMinimumWidth(100)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        self.caption = QLabel("العمل الإضافي:"); self.caption.setStyleSheet("color: #64748b; font-size: 11px; background: transparent; border: none;")
+        self.caption = QLabel("العمل الإضافي:"); self.caption.setStyleSheet("QLabel { color: #64748b; font-size: 11px; background: transparent; border: none; }")
         from .ui import FlowLayout
         self.flow = FlowLayout(self, 0, 5, 4)
         self.flow.setContentsMargins(10, 4, 10, 4)
@@ -127,7 +127,7 @@ class ChipsCard(QFrame):
         self.chips = []
         self.flow.addWidget(self.caption)
         if not self.names:
-            self._add("لا يوجد", f"color: {MUTED}; font-size: 13px; font-weight: bold; background: transparent; border: none;")
+            self._add("لا يوجد", f"QLabel {{ color: {MUTED}; font-size: 13px; font-weight: bold; background: transparent; border: none; }}")
         else:
             for n in self.names:
                 self._add(n, self.CHIP)
@@ -165,7 +165,7 @@ class AccountStrip(QWidget):
         self.positions = ChipsCard()
         self.row1 = QHBoxLayout(); self.row1.setContentsMargins(0, 0, 0, 0); self.row1.setSpacing(6)
         self.row2 = QHBoxLayout(); self.row2.setContentsMargins(0, 0, 0, 0); self.row2.setSpacing(6)
-        for widget, stretch in ((self.account, 4), (self.person, 4), (self.branch, 2)):
+        for widget, stretch in ((self.account, 3), (self.person, 6), (self.branch, 2)):
             self.row1.addWidget(widget, stretch)
         self.layout_ = QVBoxLayout(self); self.layout_.setContentsMargins(0, 0, 0, 0); self.layout_.setSpacing(0)
         self.layout_.addLayout(self.row1); self.layout_.addLayout(self.row2)
@@ -173,12 +173,17 @@ class AccountStrip(QWidget):
         self._place(False)
 
     def _place(self, inline: bool) -> None:
+        pos_stretch = 3 if self.positions.names else 0
         if inline == self._inline:
+            if inline:
+                idx = self.row1.indexOf(self.positions)
+                if idx >= 0:
+                    self.row1.setStretch(idx, pos_stretch)
             return
         self._inline = inline
         self.row1.removeWidget(self.positions); self.row2.removeWidget(self.positions)
         if inline:
-            self.row1.addWidget(self.positions, 5)
+            self.row1.addWidget(self.positions, pos_stretch)
             self.row2.setContentsMargins(0, 0, 0, 0)
         else:
             self.row2.addWidget(self.positions, 1)

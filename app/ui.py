@@ -110,7 +110,7 @@ _BASE_STYLE = """
 QWidget { color: #0f172a; font-family: "@FONT@", "Cairo", "Segoe UI", Tahoma, Arial; font-size: 13px; }
 QMainWindow, QDialog, QStackedWidget, QWidget#page { background: #f3f5f9; }
 QLabel { background: transparent; }
-QToolTip { background: #0f172a; color: #ffffff; border: 1px solid #d9a441; padding: 6px 10px; font-size: 12px; }
+QToolTip { background-color: #0f2547; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
 QWidget#sidebarBox { background: #14284b; }
 QWidget#brandBox { background: #0b1730; }
 QListWidget#sidebar { background: #14284b; color: #cdd9ee; border: none; font-size: 13px; outline: 0; padding: 4px 0; }
