@@ -954,14 +954,16 @@ def _group_title(rec_type: str, number: str) -> str:
 
 def _after_ui_attachment_open(widget, att) -> None:
     """بعد فتح مرفق من الجداول/المرفقات:
-    - حساب القائد (is_commander) فقط: يُعلَّم السجل «Seen by CO» ويسمّع أيضًا في التوزيع الإلكتروني لو عليه توزيعة معلّقة.
-    - باقي الحسابات: الفتح من خارج «التوزيعات الإلكترونية» للمشاهدة فقط ولا يسمّع في التوزيع الإلكتروني."""
+    - حساب القائد (is_commander): يُعلَّم السجل «Seen by CO» ويسمّع أيضًا في التوزيع الإلكتروني لو عليه توزيعة معلّقة.
+    - أي حساب دوره «مدير نظام» (admin): يسمّع في التوزيع الإلكتروني تلقائيًا لو عليه توزيعة معلّقة (دون تغيير Seen by CO الخاص بالقائد).
+    - باقي الحسابات (المحرر/المشاهد): الفتح من خارج «التوزيعات الإلكترونية» للمشاهدة فقط ولا يسمّع في التوزيع الإلكتروني."""
     kind, rid = (("signal", att.signal_id) if hasattr(att, "signal_id") else ("correspondence", getattr(att, "correspondence_id", None)))
     if not rid:
         return
-    if not sv.is_current_commander():
+    is_co = sv.is_current_commander()
+    if not (is_co or sv.auto_confirm_dist_on_open()):
         return
-    seen_now = sv.record_commander_view(rid, kind)
+    seen_now = sv.record_commander_view(rid, kind) if is_co else False
     from . import distribution
     res = distribution.note_attachment_opened_ui(kind, rid, att.id)
     if res and res.get("confirmed"):
@@ -977,7 +979,7 @@ def open_record_attachments(parent, rid: int, kind: str, include_related: bool =
     """الإجراء الافتراضي عند الضغط على سجل من الجداول:
     - إذا كان للسجل مرفق واحد فقط (ولا مرفقات للمرتبطة به): يُفتح مباشرةً.
     - إذا كان له أكثر من مرفق: تظهر نافذة اختيار المرفق (لا تُفتح كل المرفقات مرة واحدة أبدًا).
-    - حساب القائد فقط: يعلّم السجل «Seen by CO»، ويؤكّد التوزيعة الإلكترونية تلقائيًا بعد فتح جميع مرفقات السجل واحدًا تلو الآخر."""
+    - حساب القائد يعلّم السجل «Seen by CO»، وحساب القائد وأي مدير نظام يؤكّد التوزيعة الإلكترونية تلقائيًا بعد فتح جميع مرفقات السجل."""
     groups = []
     own = sv.list_attachments(rid, kind)
     if own:
@@ -992,10 +994,10 @@ def open_record_attachments(parent, rid: int, kind: str, include_related: bool =
     if total == 0:
         info(parent, "لا توجد مرفقات لهذا السجل.\nلإضافة مرفق استخدم زر «تعديل».")
         return
-    is_co = sv.is_current_commander()
+    auto_dist = sv.auto_confirm_dist_on_open()
     if total == 1:
         att = groups[0][1][0]
-        sv.open_attachment(att, record_dist_open=is_co)
+        sv.open_attachment(att, record_dist_open=auto_dist)
         _after_ui_attachment_open(parent, att)
     else:
         RecordFilesDialog(parent, groups, kind=kind, record_id=rid).exec()
@@ -1069,7 +1071,7 @@ class RecordFilesDialog(QDialog):
             if self.on_change:
                 QTimer.singleShot(0, self.on_change)
             return
-        sv.open_attachment(att, record_dist_open=sv.is_current_commander())
+        sv.open_attachment(att, record_dist_open=sv.auto_confirm_dist_on_open())
         self._mark_opened(att)
         _after_ui_attachment_open(self, att)
 

@@ -1738,13 +1738,22 @@ def is_current_commander() -> bool:
         return bool(user is not None and user.is_active and user.is_commander)
 
 
+def auto_confirm_dist_on_open() -> bool:
+    """هل فتح المرفق من المكاتبات/الإشارات يسجّل ويؤكّد التوزيعة الإلكترونية تلقائيًا؟
+    نعم لحساب القائد (is_commander) ولأي حساب دوره «مدير نظام» (admin)."""
+    me = security.current()
+    if me is None:
+        return False
+    return me.role == "admin" or is_current_commander()
+
+
 def open_attachment(att, *, record_dist_open: bool | None = None) -> None:
     """يفتح المرفق من مكانه الأصلي. لا يغيّر الرابط المخزّن أبدًا، ويرفع رسالة واضحة لو تعذّر الفتح.
     عند نجاح الفتح يُسجَّل أن هذا المستخدم فتح مرفقات السجل (شرط «Seen by CO»).
-    لا يُسجّل فتح التوزيعة الإلكترونية من خارج صفحة التوزيعات إلا لحساب القائد (أو عند تمرير record_dist_open=True)."""
+    يُسجّل فتح التوزيعة الإلكترونية من خارج صفحة التوزيعات لحساب القائد ولأي مدير نظام (أو عند تمرير record_dist_open=True)."""
     require("view")
     if record_dist_open is None:
-        record_dist_open = is_current_commander()
+        record_dist_open = auto_confirm_dist_on_open()
     _open_target(att, record_dist_open=record_dist_open)
 
 
