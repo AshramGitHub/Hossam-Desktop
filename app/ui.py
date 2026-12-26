@@ -4039,6 +4039,51 @@ class BackupPage(QWidget):
         al.addWidget(rel_lbl); al.addLayout(pgrid); al.addWidget(self.relink_as_rel); al.addLayout(arow2)
         body.addWidget(att_card)
 
+        # ---- تصفية السجلات القديمة — نقطة بداية جديدة (للمدير فقط عند بدء التشغيل الفعلي)
+        cut_card = make_card(); cl = QVBoxLayout(cut_card); cl.setContentsMargins(18, 14, 18, 14); cl.setSpacing(10)
+        ch = QLabel("🧹  تصفية السجلات القديمة — نقطة بداية جديدة (للمدير)"); ch.setObjectName("sectionTitle")
+        cexp = QLabel(
+            "عند استعادة نسخة قديمة أو الانتقال من التشغيل التجريبي إلى التشغيل الفعلي: تقوم هذه الأداة بتعليم السجلات القديمة كمنتهية "
+            "(Seen by CO + التوزيعات الإلكترونية + متابعات مركز المتابعة + الإشعارات) فتبدأ العدّادات من صفر، مع بقاء كل المكاتبات "
+            "والإشارات والمرفقات محفوظة بالكامل للبحث والأرشيف. أي مكاتبة أو إشارة جديدة تُضاف بعد ذلك تُحسب طبيعيًا.\n"
+            "🔒 تُؤخذ نسخة احتياطية تلقائية لقاعدة البيانات قبل التنفيذ مباشرة."
+        )
+        cexp.setWordWrap(True)
+        cdate_row = QHBoxLayout(); cdate_row.setSpacing(10)
+        self.cut_all_cb = QCheckBox("تطبيق على جميع السجلات الحالية حتى هذه اللحظة")
+        self.cut_all_cb.setChecked(True)
+        self.cut_date = QDateEdit(QDate.currentDate()); self.cut_date.setCalendarPopup(True)
+        self.cut_date.setDisplayFormat("dd/MM/yyyy"); self.cut_date.setMinimumWidth(135); self.cut_date.setMinimumHeight(32)
+        self.cut_date.setEnabled(False)
+        self.cut_all_cb.toggled.connect(lambda checked: self.cut_date.setEnabled(not checked))
+        cdate_row.addWidget(self.cut_all_cb)
+        cdate_row.addSpacing(8)
+        cdate_row.addWidget(QLabel("أو حتى تاريخ (شامل):"))
+        cdate_row.addWidget(self.cut_date)
+        cdate_row.addStretch(1)
+
+        self.cut_seen_cb = QCheckBox("تعليم كل المكاتبات والإشارات القديمة كـ «Seen by CO» (تصفير خانة الجديد)")
+        self.cut_seen_cb.setChecked(True)
+        self.cut_dist_cb = QCheckBox("تأكيد وإغلاق كل التوزيعات الإلكترونية المفتوحة القديمة (تصفير التوزيعات المعلّقة)")
+        self.cut_dist_cb.setChecked(True)
+        self.cut_fu_cb = QCheckBox("إغلاق كل متابعات مركز المتابعة القديمة (الردود + العرض على الأفرع/الأقسام/الضباط + العرض غير المسند)")
+        self.cut_fu_cb.setChecked(True)
+        self.cut_notif_cb = QCheckBox("تصفير الإشعارات القديمة لجميع المستخدمين")
+        self.cut_notif_cb.setChecked(True)
+
+        self.cut_preview_lbl = QLabel("اضغط «معاينة الأرقام قبل التنفيذ» لرؤية عدد السجلات التي سيتم تصفيتها.")
+        self.cut_preview_lbl.setWordWrap(True); self.cut_preview_lbl.setObjectName("pageSub")
+
+        crow = FlowLayout(None, 0, 8, 6)
+        crow.addWidget(make_button("🔍  معاينة الأرقام قبل التنفيذ", self.preview_cutover, "primary"))
+        crow.addWidget(make_button("🧹  تنفيذ التصفية وبدء التشغيل الفعلي", self.run_cutover, "danger"))
+
+        cl.addWidget(ch); cl.addWidget(cexp); cl.addLayout(cdate_row)
+        cl.addWidget(self.cut_seen_cb); cl.addWidget(self.cut_dist_cb); cl.addWidget(self.cut_fu_cb); cl.addWidget(self.cut_notif_cb)
+        cl.addWidget(self.cut_preview_lbl); cl.addLayout(crow)
+        cut_card.setVisible(security.can("restore"))
+        body.addWidget(cut_card)
+
         body.addWidget(users_card); body.addWidget(paths_card); body.addStretch()
         inner = QWidget(); inner.setObjectName("page"); inner.setLayout(body)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -4476,6 +4521,78 @@ class BackupPage(QWidget):
         info(self, f"تم تحديث {res['matched']} مرفق بنجاح (موجود فعليًا: {res['exists_after']}).\n"
                    f"النسخة الاحتياطية قبل التعديل:\n{res['backup']}")
         self.check_attachments_health()
+
+    def _cutover_opts(self) -> dict:
+        until_d = None if self.cut_all_cb.isChecked() else self.cut_date.date().toPython()
+        return {
+            "until_date": until_d,
+            "mark_seen": self.cut_seen_cb.isChecked(),
+            "close_distributions": self.cut_dist_cb.isChecked(),
+            "close_followup": self.cut_fu_cb.isChecked(),
+            "clear_notifications": self.cut_notif_cb.isChecked(),
+        }
+
+    @safe
+    def preview_cutover(self) -> None:
+        opts = self._cutover_opts()
+        if not any((opts["mark_seen"], opts["close_distributions"], opts["close_followup"], opts["clear_notifications"])):
+            info(self, "اختر بندًا واحدًا على الأقل للمعاينة.")
+            return
+        with busy_cursor():
+            p = sv.preview_baseline_cutover(**opts)
+        scope_txt = "جميع السجلات الحالية حتى الآن" if not p["until_date"] else f"السجلات حتى تاريخ {p['until_date']}"
+        total_fu = p["pending_tasks"] + p["pending_unassigned_responses"] + p["pending_unassigned_presentations"]
+        summary = (
+            f"نطاق المعاينة: {scope_txt}\n"
+            f"• Seen by CO (الجديد): {p['unseen_correspondence']} مكاتبة + {p['unseen_signals']} إشارة\n"
+            f"• التوزيعات الإلكترونية المعلّقة: {p['pending_distributions']} توزيعة\n"
+            f"• مركز المتابعة: {total_fu} بند ({p['pending_tasks']} مهمة عرض/رد + {p['pending_unassigned_responses']} رد غير مسند + {p['pending_unassigned_presentations']} عرض غير مسند)\n"
+            f"• إشعارات المستخدمين: {p['users_notifications_cleared']} حساب"
+        )
+        self.cut_preview_lbl.setText(summary)
+        self.cut_preview_lbl.setStyleSheet("color: #14284b; font-weight: bold;")
+
+    @safe
+    def run_cutover(self) -> None:
+        opts = self._cutover_opts()
+        if not any((opts["mark_seen"], opts["close_distributions"], opts["close_followup"], opts["clear_notifications"])):
+            info(self, "اختر بندًا واحدًا على الأقل لتنفيذ التصفية.")
+            return
+        with busy_cursor():
+            p = sv.preview_baseline_cutover(**opts)
+        total_seen = p["unseen_correspondence"] + p["unseen_signals"]
+        total_fu = p["pending_tasks"] + p["pending_unassigned_responses"] + p["pending_unassigned_presentations"]
+        if total_seen == 0 and p["pending_distributions"] == 0 and total_fu == 0 and p["users_notifications_cleared"] == 0:
+            info(self, "لا توجد أي سجلات قديمة مفتوحة ضمن الخيارات المحددة — كل شيء مُصفَّر بالفعل.")
+            return
+        scope_txt = "جميع السجلات الحالية حتى الآن" if not p["until_date"] else f"السجلات حتى تاريخ {p['until_date']}"
+        confirm_msg = (
+            f"سيتم تنفيذ تصفية بداية التشغيل الفعلي على ({scope_txt}):\n\n"
+            f"• تعليم Seen by CO: {p['unseen_correspondence']} مكاتبة و {p['unseen_signals']} إشارة\n"
+            f"• تأكيد وإغلاق التوزيعات الإلكترونية: {p['pending_distributions']} توزيعة معلّقة\n"
+            f"• إغلاق بنود مركز المتابعة: {total_fu} بند (عروض وردود ومهام معلّقة)\n"
+            f"• تصفير الإشعارات القديمة لـ {p['users_notifications_cleared']} مستخدم\n\n"
+            f"✔ لن يتم حذف أي مكاتبة أو إشارة أو مرفق — كل البيانات تبقى محفوظة للبحث.\n"
+            f"🔒 سيتم حفظ نسخة احتياطية تلقائية لقاعدة البيانات قبل التنفيذ مباشرة.\n\n"
+            f"هل أنت متأكد من تنفيذ التصفية الآن؟"
+        )
+        if not ask(self, confirm_msg):
+            return
+        with busy_cursor():
+            res = sv.apply_baseline_cutover(**opts)
+        fu_done = res["tasks_closed"] + res["responses_closed"] + res["presentations_unassigned_closed"]
+        done_msg = (
+            f"تمت تصفية السجلات القديمة بنجاح! 🎉\n\n"
+            f"• Seen by CO: {res['seen_correspondence']} مكاتبة + {res['seen_signals']} إشارة\n"
+            f"• التوزيعات الإلكترونية المغلقة: {res['distributions_closed']}\n"
+            f"• بنود مركز المتابعة المغلقة: {fu_done}\n"
+            f"• إشعارات المستخدمين المُصفّرة: {res['users_notifications_cleared']} حساب\n\n"
+            f"النسخة الاحتياطية المحفوظة قبل التصفية:\n{res['backup']}"
+        )
+        self.cut_preview_lbl.setText("✔ تمت تصفية السجلات القديمة بنجاح — جميع العدّادات القديمة أصبحت صفرًا.")
+        self.cut_preview_lbl.setStyleSheet("color: #15803d; font-weight: bold;")
+        info(self, done_msg)
+        self.restored.emit()
 
 
 class _IdleActivityFilter(QObject):

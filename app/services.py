@@ -3150,3 +3150,233 @@ def available_years(kind: str | None = None) -> list[int]:
     return sorted(years, reverse=True)
 
 
+# ---------------------------------------------------------------- تصفية السجلات القديمة — نقطة بداية جديدة (Go-Live Cutover)
+def _cutover_record_ids(s, until_date: date | None) -> dict[str, set[int]]:
+    """معرّفات المكاتبات والإشارات غير المحذوفة ضمن نطاق التصفية (حتى until_date شامل، أو الكل إذا كان None)."""
+    out: dict[str, set[int]] = {}
+    for k, spec in KINDS.items():
+        R = spec["record"]
+        q = select(R.id).where(R.is_deleted.is_(False))
+        if until_date is not None:
+            q = q.where(R.date <= until_date)
+        out[k] = set(s.scalars(q).all())
+    return out
+
+
+def preview_baseline_cutover(
+    until_date: date | None = None,
+    *,
+    mark_seen: bool = True,
+    close_distributions: bool = True,
+    close_followup: bool = True,
+    clear_notifications: bool = True,
+) -> dict:
+    """معاينة الأعداد التي ستُصفّى قبل التنفيذ الفعلي (للمدير فقط، بدون أي تعديل على قاعدة البيانات)."""
+    require("restore")
+    with Session() as s:
+        rec_ids = _cutover_record_ids(s, until_date)
+        unseen_corr = unseen_sig = 0
+        if mark_seen:
+            if rec_ids["correspondence"]:
+                unseen_corr = s.scalar(select(func.count()).select_from(Correspondence).where(
+                    Correspondence.id.in_(rec_ids["correspondence"]), Correspondence.seen_by_co.is_(False))) or 0
+            if rec_ids["signal"]:
+                unseen_sig = s.scalar(select(func.count()).select_from(Signal).where(
+                    Signal.id.in_(rec_ids["signal"]), Signal.seen_by_co.is_(False))) or 0
+
+        pending_dist = 0
+        if close_distributions:
+            confirmed_tokens = set(s.scalars(
+                select(DistributionEvent.token).where(DistributionEvent.event == "confirmed")
+            ).all())
+            for t in s.scalars(select(RecordTarget).where(RecordTarget.electronic.is_(True))).all():
+                if t.record_id in rec_ids.get(t.kind, ()):
+                    if not t.dist_token or t.dist_token not in confirmed_tokens:
+                        pending_dist += 1
+
+        pending_tasks = pending_unassigned_resp = pending_unassigned_pres = 0
+        if close_followup:
+            all_pres = s.scalars(select(Presentation)).all()
+            has_pres_task: set[tuple[str, int]] = set()
+            has_resp_task: set[tuple[str, int]] = set()
+            for p in all_pres:
+                if p.record_id in rec_ids.get(p.kind, ()):
+                    if p.purpose == "response":
+                        has_resp_task.add((p.kind, p.record_id))
+                    else:
+                        has_pres_task.add((p.kind, p.record_id))
+                    if p.status != "completed":
+                        pending_tasks += 1
+            for k, spec in KINDS.items():
+                if not rec_ids[k]:
+                    continue
+                R = spec["record"]
+                for r in s.scalars(select(R).where(R.id.in_(rec_ids[k]))).all():
+                    if r.response_required and r.response_status not in ("issued", "closed"):
+                        if (k, r.id) not in has_resp_task:
+                            pending_unassigned_resp += 1
+                    if r.type == "وارد" and r.presentation_required and (k, r.id) not in has_pres_task:
+                        pending_unassigned_pres += 1
+
+        max_audit = s.scalar(select(func.max(AuditLog.id))) or 0
+        users_to_clear = 0
+        if clear_notifications and max_audit:
+            users_to_clear = s.scalar(select(func.count()).select_from(User).where(
+                (User.notif_read_id.is_(None)) | (User.notif_read_id < max_audit)
+            )) or 0
+
+    return {
+        "until_date": until_date.isoformat() if until_date else None,
+        "unseen_correspondence": unseen_corr,
+        "unseen_signals": unseen_sig,
+        "pending_distributions": pending_dist,
+        "pending_tasks": pending_tasks,
+        "pending_unassigned_responses": pending_unassigned_resp,
+        "pending_unassigned_presentations": pending_unassigned_pres,
+        "users_notifications_cleared": users_to_clear,
+    }
+
+
+def apply_baseline_cutover(
+    until_date: date | None = None,
+    *,
+    mark_seen: bool = True,
+    close_distributions: bool = True,
+    close_followup: bool = True,
+    clear_notifications: bool = True,
+) -> dict:
+    """تصفية السجلات القديمة (نقطة بداية جديدة للتشغيل الفعلي) مع حفظ كامل المكاتبات والإشارات والمرفقات.
+    تؤخذ نسخة احتياطية تلقائية لقاعدة البيانات قبل التنفيذ. للمدير فقط (صلاحية restore)."""
+    import uuid
+    me = require("restore")
+    now = clock.now()
+
+    # نسخة احتياطية إجبارية قبل التصفية حتى يمكن التراجع في أي وقت
+    backup_dir = migrations.unique_dir(BACKUP_DIR, "pre_cutover_baseline")
+    with db_lock():
+        migrations.backup_database(DB_PATH, backup_dir)
+
+    seen_corr = seen_sig = dist_closed = tasks_closed = resp_closed = pres_unassigned_closed = users_cleared = 0
+    note_tag = "تصفية بداية التشغيل الفعلي"
+
+    with db_lock(), Session() as s, s.begin():
+        rec_ids = _cutover_record_ids(s, until_date)
+        actor = s.get(User, me.id)
+        actor_label = f"بداية التشغيل الفعلي ({(actor.full_name if actor and actor.full_name else me.username)})"
+
+        # 1) تعليم Seen by CO على كل المكاتبات والإشارات القديمة
+        if mark_seen:
+            for k, spec in KINDS.items():
+                if not rec_ids[k]:
+                    continue
+                R = spec["record"]
+                rows = s.scalars(select(R).where(R.id.in_(rec_ids[k]), R.seen_by_co.is_(False))).all()
+                for r in rows:
+                    r.seen_by_co = True
+                    r.seen_at = now
+                    r.seen_by = me.username
+                if k == "correspondence":
+                    seen_corr = len(rows)
+                else:
+                    seen_sig = len(rows)
+
+        # 2) تأكيد وإغلاق التوزيعات الإلكترونية المفتوحة (إضافة أحداث confirmed فقط احترامًا لقاعدة append-only)
+        if close_distributions:
+            confirmed_tokens = set(s.scalars(
+                select(DistributionEvent.token).where(DistributionEvent.event == "confirmed")
+            ).all())
+            targets = s.scalars(select(RecordTarget).where(RecordTarget.electronic.is_(True))).all()
+            for t in targets:
+                if t.record_id not in rec_ids.get(t.kind, ()):
+                    continue
+                tok = (t.dist_token or "").strip()
+                if not tok:
+                    tok = uuid.uuid4().hex[:16]
+                    t.dist_token = tok
+                if tok in confirmed_tokens:
+                    continue
+                s.add(DistributionEvent(
+                    token=tok,
+                    kind=t.kind,
+                    record_id=t.record_id,
+                    target_type=t.target_type,
+                    target_id=t.target_id,
+                    event="confirmed",
+                    user_id=me.id,
+                    username=me.username,
+                    actor_name=actor_label,
+                    person_id=actor.person_id if actor else None,
+                    branch_id=actor.branch_id if actor else None,
+                    attachment_name=note_tag,
+                    at=now,
+                ))
+                confirmed_tokens.add(tok)
+                dist_closed += 1
+
+        # 3) إغلاق متابعات مركز المتابعة القديمة (مهام العرض والرد + الردود المطلوبة + العرض غير المسند)
+        if close_followup:
+            all_pres = s.scalars(select(Presentation)).all()
+            has_pres_task: set[tuple[str, int]] = set()
+            for p in all_pres:
+                if p.record_id not in rec_ids.get(p.kind, ()):
+                    continue
+                if p.purpose != "response":
+                    has_pres_task.add((p.kind, p.record_id))
+                if p.status != "completed":
+                    p.status = "completed"
+                    p.completed_at = now
+                    p.completed_by = me.username
+                    p.notes = f"{p.notes} | {note_tag}" if (p.notes or "").strip() else note_tag
+                    tasks_closed += 1
+
+            for k, spec in KINDS.items():
+                if not rec_ids[k]:
+                    continue
+                R = spec["record"]
+                for r in s.scalars(select(R).where(R.id.in_(rec_ids[k]))).all():
+                    if r.response_required and r.response_status not in ("issued", "closed"):
+                        r.response_status = "closed"
+                        r.response_completed_at = now
+                        r.response_completed_by = me.username
+                        resp_closed += 1
+                    if r.type == "وارد" and r.presentation_required and (k, r.id) not in has_pres_task:
+                        r.presentation_required = False
+                        pres_unassigned_closed += 1
+
+        _audit(s, "baseline_cutover", "maintenance", None, {
+            "حتى تاريخ": until_date.isoformat() if until_date else "الكل حتى الآن",
+            "مكاتبات Seen by CO": seen_corr,
+            "إشارات Seen by CO": seen_sig,
+            "توزيعات إلكترونية أُغلقت": dist_closed,
+            "مهام متابعة أُغلقت": tasks_closed,
+            "ردود أُغلقت": resp_closed,
+            "عروض غير مسندة أُغلقت": pres_unassigned_closed,
+            "النسخة الاحتياطية": backup_dir.name,
+        })
+
+        # 4) تصفير الإشعارات القديمة لجميع المستخدمين بعد تسجيل عملية التصفية
+        if clear_notifications:
+            s.flush()
+            max_audit = s.scalar(select(func.max(AuditLog.id))) or 0
+            for u in s.scalars(select(User)).all():
+                if (u.notif_read_id or 0) < max_audit:
+                    u.notif_read_id = max_audit
+                    users_cleared += 1
+            for nr in s.scalars(select(NotificationRead)).all():
+                s.delete(nr)
+
+    return {
+        "applied": True,
+        "until_date": until_date.isoformat() if until_date else None,
+        "seen_correspondence": seen_corr,
+        "seen_signals": seen_sig,
+        "distributions_closed": dist_closed,
+        "tasks_closed": tasks_closed,
+        "responses_closed": resp_closed,
+        "presentations_unassigned_closed": pres_unassigned_closed,
+        "users_notifications_cleared": users_cleared,
+        "backup": backup_dir,
+    }
+
+
+
