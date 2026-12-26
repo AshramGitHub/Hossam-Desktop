@@ -1284,18 +1284,29 @@ class MultiSelectDialog(QDialog):
             if groups is not None:
                 members.append(item)
         self.search.textChanged.connect(self._filter)
-        self.list.itemChanged.connect(self._paint)
         for i in range(self.list.count()):
             if self.list.item(i).data(Qt.ItemDataRole.UserRole) is not None:
                 self._paint(self.list.item(i))
         self.selected_ids: list[int] = []
+
+        # شريط تحديد الكل / إلغاء التحديد + عدّاد المحدد
+        bulk_row = QHBoxLayout(); bulk_row.setSpacing(6)
+        btn_all = make_button("☑  تحديد الكل", lambda: self._set_all(True), "primary")
+        btn_none = make_button("☐  إلغاء تحديد الكل", lambda: self._set_all(False), "gray")
+        btn_all.setToolTip("تحديد كل العناصر الظاهرة حاليًا في القائمة")
+        btn_none.setToolTip("إلغاء تحديد كل العناصر الظاهرة (باستثناء المنجز)")
+        self._count_lbl = QLabel(); self._count_lbl.setObjectName("pageSub")
+        bulk_row.addWidget(btn_all); bulk_row.addWidget(btn_none); bulk_row.addStretch(); bulk_row.addWidget(self._count_lbl)
+        self._update_count()
+        self.list.itemChanged.connect(self._on_item_changed)
+
         row = QHBoxLayout()
         row.addWidget(make_button("موافق", self.choose, "success")); row.addWidget(make_button("إلغاء", self.reject, "gray"))
         row.addStretch()
         layout = QVBoxLayout(self)
         layout.addWidget(page_title(title))
-        layout.addWidget(QLabel("ضع علامة على كل عنصر تريده (يمكن اختيار أكثر من واحد)." if options else "لا توجد عناصر متاحة."))
-        layout.addWidget(self.search); layout.addWidget(self.list, 1); layout.addLayout(row)
+        layout.addWidget(QLabel("ضع علامة على كل عنصر تريده (يمكن اختيار أكثر من واحد أو تحديد الكل)." if options else "لا توجد عناصر متاحة."))
+        layout.addWidget(self.search); layout.addLayout(bulk_row); layout.addWidget(self.list, 1); layout.addLayout(row)
 
     @staticmethod
     def _paint(item: QListWidgetItem) -> None:
@@ -1303,6 +1314,39 @@ class MultiSelectDialog(QDialog):
         on = item.checkState() == Qt.CheckState.Checked
         font = item.font(); font.setBold(on); item.setFont(font)
         item.setBackground(QBrush(QColor("#dbeafe" if on else "#ffffff")))
+
+    def _on_item_changed(self, item: QListWidgetItem) -> None:
+        if item.data(Qt.ItemDataRole.UserRole) is not None:
+            self._paint(item)
+            self._update_count()
+
+    def _update_count(self) -> None:
+        total = checked = 0
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) is None:
+                continue
+            total += 1
+            if it.checkState() == Qt.CheckState.Checked or not (it.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+                checked += 1
+        self._count_lbl.setText(f"المحدد: {checked} / {total}")
+
+    def _set_all(self, checked: bool) -> None:
+        """تحديد أو إلغاء تحديد كل العناصر الظاهرة حاليًا (مع احترام العناصر المنجزة المقفولة)."""
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        self.list.blockSignals(True)
+        try:
+            for i in range(self.list.count()):
+                it = self.list.item(i)
+                if it.data(Qt.ItemDataRole.UserRole) is None or it.isHidden():
+                    continue
+                if not (it.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+                    continue
+                it.setCheckState(state)
+                self._paint(it)
+        finally:
+            self.list.blockSignals(False)
+        self._update_count()
 
     def _filter(self, text: str) -> None:
         from .textutil import normalize
@@ -1836,11 +1880,12 @@ class RelatedDialog(QDialog):
 
 
 class MultiPickDialog(QDialog):
-    """اختيار عدة عناصر نشطة من قائمة (أفرع أو أشخاص) بعلامات اختيار."""
+    """اختيار عدة عناصر نشطة من قائمة (أفرع أو أقسام أو ضباط أو أعمال إضافية) بعلامات اختيار، مع بحث وتحديد الكل."""
 
     def __init__(self, parent, lookup_kind: str, title: str, exclude_ids=()):
         super().__init__(parent)
-        self.setWindowTitle(title); self.resize(420, 480)
+        self.setWindowTitle(title); self.resize(420, 500)
+        self.search = QLineEdit(); self.search.setPlaceholderText("بحث...")
         self.list = QListWidget()
         for obj in sv.lookup_list(lookup_kind, True):
             if obj.id in exclude_ids:
@@ -1850,15 +1895,55 @@ class MultiPickDialog(QDialog):
             item.setCheckState(Qt.CheckState.Unchecked)
             item.setData(Qt.ItemDataRole.UserRole, obj.id)
             self.list.addItem(item)
+        self.search.textChanged.connect(self._filter)
         self.selected_ids: list[int] = []
+
+        bulk_row = QHBoxLayout(); bulk_row.setSpacing(6)
+        btn_all = make_button("☑  تحديد الكل", lambda: self._set_all(True), "primary")
+        btn_none = make_button("☐  إلغاء تحديد الكل", lambda: self._set_all(False), "gray")
+        self._count_lbl = QLabel(); self._count_lbl.setObjectName("pageSub")
+        bulk_row.addWidget(btn_all); bulk_row.addWidget(btn_none); bulk_row.addStretch(); bulk_row.addWidget(self._count_lbl)
+        self._update_count()
+        self.list.itemChanged.connect(self._on_item_changed)
+
         row = QHBoxLayout()
         row.addWidget(make_button("إسناد المحدد", self.choose, "success"))
         row.addWidget(make_button("إلغاء", self.reject, "gray")); row.addStretch()
         layout = QVBoxLayout(self)
         layout.addWidget(page_title(title))
-        layout.addWidget(QLabel("ضع علامة على كل عنصر تريده (يمكن اختيار أكثر من واحد)." if self.list.count()
+        layout.addWidget(QLabel("ضع علامة على كل عنصر تريده (يمكن اختيار أكثر من واحد أو تحديد الكل)." if self.list.count()
                                 else "لا توجد عناصر متاحة للإضافة."))
-        layout.addWidget(self.list, 1); layout.addLayout(row)
+        layout.addWidget(self.search); layout.addLayout(bulk_row); layout.addWidget(self.list, 1); layout.addLayout(row)
+
+    def _on_item_changed(self, item: QListWidgetItem) -> None:
+        MultiSelectDialog._paint(item)
+        self._update_count()
+
+    def _update_count(self) -> None:
+        total = self.list.count()
+        checked = sum(1 for i in range(total) if self.list.item(i).checkState() == Qt.CheckState.Checked)
+        self._count_lbl.setText(f"المحدد: {checked} / {total}")
+
+    def _set_all(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        self.list.blockSignals(True)
+        try:
+            for i in range(self.list.count()):
+                it = self.list.item(i)
+                if it.isHidden():
+                    continue
+                it.setCheckState(state)
+                MultiSelectDialog._paint(it)
+        finally:
+            self.list.blockSignals(False)
+        self._update_count()
+
+    def _filter(self, text: str) -> None:
+        from .textutil import normalize
+        words = normalize(text).split()
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setHidden(not all(w in normalize(it.text()) for w in words))
 
     def choose(self) -> None:
         self.selected_ids = [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())
