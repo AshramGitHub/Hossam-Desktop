@@ -4149,7 +4149,7 @@ class BackupPage(QWidget):
         cdate_row.addWidget(self.cut_date)
         cdate_row.addStretch(1)
 
-        self.cut_seen_cb = QCheckBox("تعليم كل المكاتبات والإشارات القديمة كـ «Seen by CO» (تصفير خانة الجديد)")
+        self.cut_seen_cb = QCheckBox("تعليم كل المكاتبات والإشارات القديمة كـ «Seen by CO» (للقائد) و «Seen» (لحسابات الضباط والمستخدمين)")
         self.cut_seen_cb.setChecked(True)
         self.cut_dist_cb = QCheckBox("تأكيد وإغلاق كل التوزيعات الإلكترونية المفتوحة القديمة (تصفير التوزيعات المعلّقة)")
         self.cut_dist_cb.setChecked(True)
@@ -4631,7 +4631,8 @@ class BackupPage(QWidget):
         total_fu = p["pending_tasks"] + p["pending_unassigned_responses"] + p["pending_unassigned_presentations"]
         summary = (
             f"نطاق المعاينة: {scope_txt}\n"
-            f"• Seen by CO (الجديد): {p['unseen_correspondence']} مكاتبة + {p['unseen_signals']} إشارة\n"
+            f"• Seen by CO (القائد): {p['unseen_correspondence']} مكاتبة + {p['unseen_signals']} إشارة\n"
+            f"• Seen لحسابات الضباط والمستخدمين: {p.get('officers_unseen_marks', 0)} سجل/حساب سينتقل من «الجديد» إلى «Seen»\n"
             f"• التوزيعات الإلكترونية المعلّقة: {p['pending_distributions']} توزيعة\n"
             f"• مركز المتابعة: {total_fu} بند ({p['pending_tasks']} مهمة عرض/رد + {p['pending_unassigned_responses']} رد غير مسند + {p['pending_unassigned_presentations']} عرض غير مسند)\n"
             f"• إشعارات المستخدمين: {p['users_notifications_cleared']} حساب"
@@ -4647,7 +4648,7 @@ class BackupPage(QWidget):
             return
         with busy_cursor():
             p = sv.preview_baseline_cutover(**opts)
-        total_seen = p["unseen_correspondence"] + p["unseen_signals"]
+        total_seen = p["unseen_correspondence"] + p["unseen_signals"] + p.get("officers_unseen_marks", 0)
         total_fu = p["pending_tasks"] + p["pending_unassigned_responses"] + p["pending_unassigned_presentations"]
         if total_seen == 0 and p["pending_distributions"] == 0 and total_fu == 0 and p["users_notifications_cleared"] == 0:
             info(self, "لا توجد أي سجلات قديمة مفتوحة ضمن الخيارات المحددة — كل شيء مُصفَّر بالفعل.")
@@ -4655,7 +4656,8 @@ class BackupPage(QWidget):
         scope_txt = "جميع السجلات الحالية حتى الآن" if not p["until_date"] else f"السجلات حتى تاريخ {p['until_date']}"
         confirm_msg = (
             f"سيتم تنفيذ تصفية بداية التشغيل الفعلي على ({scope_txt}):\n\n"
-            f"• تعليم Seen by CO: {p['unseen_correspondence']} مكاتبة و {p['unseen_signals']} إشارة\n"
+            f"• تعليم Seen by CO (للقائد): {p['unseen_correspondence']} مكاتبة و {p['unseen_signals']} إشارة\n"
+            f"• نقل السجلات القديمة من «الجديد» إلى «Seen» لحسابات الضباط: {p.get('officers_unseen_marks', 0)} علامة\n"
             f"• تأكيد وإغلاق التوزيعات الإلكترونية: {p['pending_distributions']} توزيعة معلّقة\n"
             f"• إغلاق بنود مركز المتابعة: {total_fu} بند (عروض وردود ومهام معلّقة)\n"
             f"• تصفير الإشعارات القديمة لـ {p['users_notifications_cleared']} مستخدم\n\n"
@@ -4670,7 +4672,8 @@ class BackupPage(QWidget):
         fu_done = res["tasks_closed"] + res["responses_closed"] + res["presentations_unassigned_closed"]
         done_msg = (
             f"تمت تصفية السجلات القديمة بنجاح! 🎉\n\n"
-            f"• Seen by CO: {res['seen_correspondence']} مكاتبة + {res['seen_signals']} إشارة\n"
+            f"• Seen by CO (للقائد): {res['seen_correspondence']} مكاتبة + {res['seen_signals']} إشارة\n"
+            f"• Seen لحسابات الضباط والمستخدمين: {res.get('officers_seen_added', 0)} علامة مضافة\n"
             f"• التوزيعات الإلكترونية المغلقة: {res['distributions_closed']}\n"
             f"• بنود مركز المتابعة المغلقة: {fu_done}\n"
             f"• إشعارات المستخدمين المُصفّرة: {res['users_notifications_cleared']} حساب\n\n"

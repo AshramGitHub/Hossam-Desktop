@@ -3184,7 +3184,7 @@ def preview_baseline_cutover(
     require("restore")
     with Session() as s:
         rec_ids = _cutover_record_ids(s, until_date)
-        unseen_corr = unseen_sig = 0
+        unseen_corr = unseen_sig = officers_unseen_marks = 0
         if mark_seen:
             if rec_ids["correspondence"]:
                 unseen_corr = s.scalar(select(func.count()).select_from(Correspondence).where(
@@ -3192,6 +3192,20 @@ def preview_baseline_cutover(
             if rec_ids["signal"]:
                 unseen_sig = s.scalar(select(func.count()).select_from(Signal).where(
                     Signal.id.in_(rec_ids["signal"]), Signal.seen_by_co.is_(False))) or 0
+            usernames = list(s.scalars(select(User.username)).all())
+            total_recs = len(rec_ids["correspondence"]) + len(rec_ids["signal"])
+            if usernames and total_recs:
+                existing_opens = 0
+                for k in ("correspondence", "signal"):
+                    if not rec_ids[k]:
+                        continue
+                    ids_list = list(rec_ids[k])
+                    for i in range(0, len(ids_list), 500):
+                        chunk = ids_list[i:i + 500]
+                        existing_opens += s.scalar(select(func.count()).select_from(RecordOpen).where(
+                            RecordOpen.kind == k, RecordOpen.record_id.in_(chunk), RecordOpen.username.in_(usernames)
+                        )) or 0
+                officers_unseen_marks = max(0, len(usernames) * total_recs - existing_opens)
 
         pending_dist = 0
         if close_distributions:
@@ -3238,6 +3252,7 @@ def preview_baseline_cutover(
         "until_date": until_date.isoformat() if until_date else None,
         "unseen_correspondence": unseen_corr,
         "unseen_signals": unseen_sig,
+        "officers_unseen_marks": officers_unseen_marks,
         "pending_distributions": pending_dist,
         "pending_tasks": pending_tasks,
         "pending_unassigned_responses": pending_unassigned_resp,
@@ -3265,7 +3280,7 @@ def apply_baseline_cutover(
     with db_lock():
         migrations.backup_database(DB_PATH, backup_dir)
 
-    seen_corr = seen_sig = dist_closed = tasks_closed = resp_closed = pres_unassigned_closed = users_cleared = 0
+    seen_corr = seen_sig = officers_seen_added = dist_closed = tasks_closed = resp_closed = pres_unassigned_closed = users_cleared = 0
     note_tag = "تصفية بداية التشغيل الفعلي"
 
     with db_lock(), Session() as s, s.begin():
@@ -3273,7 +3288,7 @@ def apply_baseline_cutover(
         actor = s.get(User, me.id)
         actor_label = f"بداية التشغيل الفعلي ({(actor.full_name if actor and actor.full_name else me.username)})"
 
-        # 1) تعليم Seen by CO على كل المكاتبات والإشارات القديمة
+        # 1) تعليم Seen by CO (للقائد) + تعليم Seen الشخصي (RecordOpen) لحسابات الضباط والمستخدمين
         if mark_seen:
             for k, spec in KINDS.items():
                 if not rec_ids[k]:
@@ -3288,6 +3303,24 @@ def apply_baseline_cutover(
                     seen_corr = len(rows)
                 else:
                     seen_sig = len(rows)
+
+            usernames = list(s.scalars(select(User.username)).all())
+            if usernames and (rec_ids["correspondence"] or rec_ids["signal"]):
+                before_cnt = s.scalar(select(func.count()).select_from(RecordOpen)) or 0
+                now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+                params = [
+                    {"k": k, "rid": rid, "u": uname, "at": now_str}
+                    for k in ("correspondence", "signal")
+                    for rid in rec_ids[k]
+                    for uname in usernames
+                ]
+                for i in range(0, len(params), 2000):
+                    s.execute(
+                        text("INSERT OR IGNORE INTO record_opens (kind, record_id, username, opened_at) VALUES (:k, :rid, :u, :at)"),
+                        params[i:i + 2000],
+                    )
+                after_cnt = s.scalar(select(func.count()).select_from(RecordOpen)) or 0
+                officers_seen_added = max(0, after_cnt - before_cnt)
 
         # 2) تأكيد وإغلاق التوزيعات الإلكترونية المفتوحة (إضافة أحداث confirmed فقط احترامًا لقاعدة append-only)
         if close_distributions:
@@ -3356,6 +3389,7 @@ def apply_baseline_cutover(
             "حتى تاريخ": until_date.isoformat() if until_date else "الكل حتى الآن",
             "مكاتبات Seen by CO": seen_corr,
             "إشارات Seen by CO": seen_sig,
+            "علامات Seen لحسابات الضباط": officers_seen_added,
             "توزيعات إلكترونية أُغلقت": dist_closed,
             "مهام متابعة أُغلقت": tasks_closed,
             "ردود أُغلقت": resp_closed,
@@ -3379,6 +3413,7 @@ def apply_baseline_cutover(
         "until_date": until_date.isoformat() if until_date else None,
         "seen_correspondence": seen_corr,
         "seen_signals": seen_sig,
+        "officers_seen_added": officers_seen_added,
         "distributions_closed": dist_closed,
         "tasks_closed": tasks_closed,
         "responses_closed": resp_closed,

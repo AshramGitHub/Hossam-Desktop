@@ -134,9 +134,19 @@ class TestBaselineCutover(unittest.TestCase):
         pending_live, _ = reports.follow_up(reports.Filters())
         self.assertGreaterEqual(len(pending_live), 1)
 
-        # غير المدير لا يملك الصلاحية
+        # التحقق من حساب الضابط (viewer1) في نطاق «ما يخص حسابي فقط»: القديم كله في Seen والجديد 1 فقط (c_live)
+        from app import viewscope
         ok, msg = sv.authenticate("viewer1", PW)
         self.assertTrue(ok, msg)
+        viewscope.set_mode(viewscope.MINE)
+        vc = reports.seen_counts(reports.Filters(), "correspondence")
+        self.assertEqual(vc["unseen"], 1)  # c_live فقط
+        self.assertEqual(vc["seen"], 2)    # c_old و c_new صارا في Seen
+        vs = reports.seen_counts(reports.Filters(), "signal")
+        self.assertEqual(vs["unseen"], 0)
+        self.assertEqual(vs["seen"], 1)
+
+        # غير المدير لا يملك الصلاحية
         with self.assertRaises(security.PermissionDenied):
             sv.preview_baseline_cutover()
         with self.assertRaises(security.PermissionDenied):
