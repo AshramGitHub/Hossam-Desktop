@@ -106,6 +106,10 @@ def main() -> None:
 
     ui.install_wheel_guard(app)
     splash.close()
+    from app import activation
+    if not activation.is_activated():
+        if not ui_admin.ActivationDialog().exec():
+            sys.exit(0)
     while True:
         # أول تشغيل: إنشاء المدير. بعد ذلك: تسجيل الدخول.
         dialog = ui_admin.LoginDialog() if services.has_users() else ui_admin.FirstRunDialog()

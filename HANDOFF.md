@@ -26,3 +26,5 @@
 - تعميم التأكيد التلقائي للتوزيعة الإلكترونية عند فتح المرفق من المكاتبات/الإشارات ليشمل أي حساب دوره «مدير نظام» (admin) بالإضافة إلى القائد (مع إبقاء Seen by CO حصريًا للقائد فقط).
 
 - تحديث أداة تصفية السجلات القديمة (apply_baseline_cutover) لتشمل أيضًا نقل السجلات القديمة من «الجديد» إلى «Seen» لحسابات الضباط والمستخدمين عبر RecordOpen بـ INSERT OR IGNORE.
+
+- حماية التفعيل حسب الموقع (app/activation.py + ActivationDialog في ui_admin.py + فحص في main.py): ربط البرنامج ببصمة القرص/السيرفر (Volume Serial Number) وملف data/activation.lic موقّع بـ HMAC-SHA256، مع رقم سري مشفّر بـ PBKDF2-SHA256. اختبار tests/test_activation.py ناجح.

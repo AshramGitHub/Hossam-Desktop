@@ -212,6 +212,57 @@ class BackgroundDialog(QDialog):
         return box
 
 
+class ActivationDialog(BackgroundDialog):
+    """شاشة تفعيل البرنامج عند أول تشغيل في موقع جديد (أو بعد نسخه إلى قرص/جهاز آخر)."""
+
+    def __init__(self):
+        super().__init__(1100, 720)
+        from . import activation
+        self.setWindowTitle(f"تفعيل البرنامج — {BRAND_SHIP}")
+        loc = activation.location_fingerprint()
+        card, lay = self.make_card(490)
+        info_lbl = QLabel(
+            "🔐  تفعيل البرنامج في هذا الموقع\n"
+            "أول تشغيل على هذا السيرفر / الجهاز (أو تم نقل البرنامج لمكان جديد).\n"
+            "أدخل الرقم السري للتفعيل لمرة واحدة فقط، وبعدها تفتح جميع الأجهزة على نفس السيرفر تلقائيًا."
+        )
+        info_lbl.setWordWrap(True)
+        info_lbl.setStyleSheet("color: #f8fafc; font-size: 13px; font-weight: 600; background: transparent;")
+        code_lbl = QLabel(f"بصمة الموقع الحالي:  {loc['code']}")
+        code_lbl.setStyleSheet(
+            "color: #ffd27a; font-size: 12px; font-weight: bold; "
+            "background: rgba(15, 23, 42, 0.45); border-radius: 6px; padding: 5px 10px;"
+        )
+        self.pin_edit = _password_edit()
+        self.pin_edit.setPlaceholderText("أدخل الرقم السري للتفعيل...")
+        self.pin_edit.setMinimumHeight(42)
+        self.err = _error_label()
+        btn_ok = make_button("🔓  تفعيل وبدء التشغيل", self.try_activate, "success"); btn_ok.setMinimumHeight(44)
+        btn_exit = make_button("خروج", self.reject, "gray"); btn_exit.setMinimumHeight(44)
+
+        lay.addWidget(info_lbl)
+        lay.addWidget(code_lbl)
+        lay.addSpacing(4)
+        lay.addLayout(self.field("الرقم السري للتفعيل", self.pin_edit))
+        lay.addWidget(self.err)
+        btns = QHBoxLayout(); btns.setSpacing(10)
+        btns.addWidget(btn_ok, 3); btns.addWidget(btn_exit, 1)
+        lay.addLayout(btns)
+        self.pin_edit.returnPressed.connect(self.try_activate)
+        self.pin_edit.setFocus()
+
+    @safe
+    def try_activate(self) -> None:
+        from . import activation
+        ok, message = activation.activate(self.pin_edit.text())
+        if ok:
+            self.accept()
+            return
+        self.err.setText(message)
+        self.pin_edit.clear()
+        self.pin_edit.setFocus()
+
+
 class LoginDialog(BackgroundDialog):
     def __init__(self):
         super().__init__(1100, 720)
