@@ -79,7 +79,7 @@ class TestDistNotesFull(unittest.TestCase):
             bak = migrations.run(mig_db, p / "baks")
             self.assertIsNotNone(bak)
             conn = sqlite3.connect(mig_db)
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 31)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], migrations.LATEST)
             for tbl in ("dist_notes", "dist_note_targets", "dist_note_acks", "dist_note_revisions"):
                 self.assertIsNotNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone())
             conn.close()

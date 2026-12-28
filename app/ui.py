@@ -1260,7 +1260,13 @@ class MultiSelectDialog(QDialog):
     """اختيار عدة عناصر بعلامات، مع بحث. العناصر المنجزة (locked) تبقى معلَّمة ولا تُلغى."""
     def __init__(self, parent, title: str, options: list[tuple[int, str]], selected, locked=(), groups: dict | None = None):
         super().__init__(parent)
-        self.setWindowTitle(title); self.resize(420, 520)
+        self.setWindowTitle(title)
+        saved_sz = _state_get("dialog_sizes", "multi_select", [480, 580])
+        try:
+            w, h = max(360, int(saved_sz[0])), max(380, int(saved_sz[1]))
+        except Exception:
+            w, h = 480, 580
+        self.resize(w, h)
         self.search = QLineEdit(); self.search.setPlaceholderText("بحث...")
         self.list = QListWidget()
         self._headers: list[tuple[QListWidgetItem, list[QListWidgetItem]]] = []     # عنوان المجموعة (مثل اسم الفرع) وعناصره
@@ -1367,6 +1373,13 @@ class MultiSelectDialog(QDialog):
                              and (self.list.item(i).checkState() == Qt.CheckState.Checked
                                   or not (self.list.item(i).flags() & Qt.ItemFlag.ItemIsUserCheckable))]
         self.accept()
+
+    def done(self, r: int) -> None:
+        try:
+            _state_set("dialog_sizes", "multi_select", [max(360, self.width()), max(380, self.height())])
+        except Exception:
+            pass
+        super().done(r)
 
 
 class MultiSelect(QWidget):
@@ -1886,7 +1899,13 @@ class MultiPickDialog(QDialog):
 
     def __init__(self, parent, lookup_kind: str, title: str, exclude_ids=()):
         super().__init__(parent)
-        self.setWindowTitle(title); self.resize(420, 500)
+        self.setWindowTitle(title)
+        saved_sz = _state_get("dialog_sizes", "multi_select", [480, 580])
+        try:
+            w, h = max(360, int(saved_sz[0])), max(380, int(saved_sz[1]))
+        except Exception:
+            w, h = 480, 580
+        self.resize(w, h)
         self.search = QLineEdit(); self.search.setPlaceholderText("بحث...")
         self.list = QListWidget()
         for obj in sv.lookup_list(lookup_kind, True):
@@ -1954,6 +1973,13 @@ class MultiPickDialog(QDialog):
             info(self, "اختر عنصرًا واحدًا على الأقل.")
             return
         self.accept()
+
+    def done(self, r: int) -> None:
+        try:
+            _state_set("dialog_sizes", "multi_select", [max(360, self.width()), max(380, self.height())])
+        except Exception:
+            pass
+        super().done(r)
 
 
 class ReplyDialog(QDialog):

@@ -59,8 +59,20 @@ class VisitDialog(QDialog):
         self.visit_id = visit_id
         self.saved_id: int | None = None
         self.setWindowTitle("تعديل زيارة" if visit_id else "إضافة زيارة")
-        self.resize(640, 700)
-        self.company = LookupPicker("company", "الشركة")
+        self.resize(650, 740)
+        self.visitor_kind = _filter_combo([("🏢  شركة", "company"), ("🏛  جهة", "entity")])
+        self.visitor_kind.setMinimumHeight(34)
+        self.companies = MultiSelect("company", "الشركات الزائرة")
+        self.entities = MultiSelect("entity", "الجهات الزائرة")
+        self.entities.setVisible(False)
+        self.btn_add_visitor = make_button("+ جديد", self._quick_add_visitor, "success")
+        self.btn_add_visitor.setFixedWidth(74)
+        self.visitor_row = QWidget()
+        vr = QHBoxLayout(self.visitor_row); vr.setContentsMargins(0, 0, 0, 0); vr.setSpacing(6)
+        vr.addWidget(self.companies, 1); vr.addWidget(self.entities, 1); vr.addWidget(self.btn_add_visitor)
+        self.visitor_label = QLabel("الشركات *"); self.visitor_label.setObjectName("fieldLabel")
+        self.visitor_kind.currentIndexChanged.connect(self._on_visitor_kind_changed)
+
         self.vtype = LookupPicker("visit_type", "توصيف الزيارة")
         self.subject = QPlainTextEdit(); self.subject.setFixedHeight(70)
         self.start, self.end = make_date_edit(), make_date_edit()
@@ -72,6 +84,9 @@ class VisitDialog(QDialog):
         self.officers = MultiSelect("person", "الضباط")
         self.positions = MultiSelect("position", "الأعمال الإضافية")            # المرحلة 8: ربط الزيارة بعمل إضافي من القائمة الموجودة
         self.responsible = LookupPicker("person", "المسؤول عن الزيارة")
+        self.report_required = QCheckBox("هذه الزيارة تحتاج تقرير نجاح (إلغاء العلامة يعني اكتمال مسارها تلقائيًا بانتهاء موعدها)")
+        self.report_required.setChecked(True)
+        self.report_required.toggled.connect(self._on_report_required_changed)
         self.owner = QComboBox(); self.owner.setMinimumHeight(34)             # مسؤول تقرير النجاح (من جهات الزيارة)
         for w in (self.branches, self.departments, self.officers, self.positions):
             w.changed.connect(self._reload_owners)
@@ -80,12 +95,15 @@ class VisitDialog(QDialog):
         self.general.toggled.connect(self._scope_changed)
 
         form = QFormLayout()
-        for label, widget in (("الشركة *", self.company), ("توصيف الزيارة", self.vtype),
+        for label, widget in (("نوع الزائر *", self.visitor_kind), (self.visitor_label, self.visitor_row),
+                              ("توصيف الزيارة", self.vtype),
                               ("موضوع / وصف الزيارة *", self.subject), ("من تاريخ *", self.start), ("إلى تاريخ", self.end),
                               ("", self.general), ("الأفرع", self.branches), ("الأقسام", self.departments),
                               ("الضباط", self.officers), ("الأعمال الإضافية", self.positions),
-                              ("المسؤول عن الزيارة", self.responsible), ("مسؤول تقرير النجاح", self.owner), ("ملاحظات", self.notes)):
-            lab = QLabel(label); lab.setObjectName("fieldLabel"); form.addRow(lab, widget)
+                              ("المسؤول عن الزيارة", self.responsible), ("", self.report_required),
+                              ("مسؤول تقرير النجاح", self.owner), ("ملاحظات", self.notes)):
+            lab = label if isinstance(label, QLabel) else QLabel(label)
+            lab.setObjectName("fieldLabel"); form.addRow(lab, widget)
         row = QHBoxLayout()
         btn_save = make_button("حفظ", self.save, "success"); btn_save.setDefault(True)
         row.addWidget(btn_save)
@@ -93,13 +111,39 @@ class VisitDialog(QDialog):
         row.addStretch()
         layout = QVBoxLayout(self)
         layout.addWidget(page_title("تعديل زيارة" if visit_id else "زيارة جديدة"))
-        layout.addWidget(QLabel("حدّد فرعًا أو أكثر، أو قسمًا أو أكثر، أو ضباطًا، أو اجعل الزيارة عامة. المكاتبات والإشارات تُربط بعد الحفظ."))
+        layout.addWidget(QLabel("اختر نوع الزائر (شركة أو جهة) ويمكن تحديد أكثر من شركة/جهة، وحدّد النطاق وما إذا كانت تحتاج تقرير نجاح."))
         layout.addLayout(form)
         layout.addLayout(row)
         from PySide6.QtGui import QKeySequence, QShortcut
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save)
         if visit_id:
             self._load(vs.get_visit(visit_id))
+
+    def _on_visitor_kind_changed(self) -> None:
+        is_ent = self.visitor_kind.currentData() == "entity"
+        self.companies.setVisible(not is_ent)
+        self.entities.setVisible(is_ent)
+        self.visitor_label.setText("الجهات *" if is_ent else "الشركات *")
+
+    @safe
+    def _quick_add_visitor(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        is_ent = self.visitor_kind.currentData() == "entity"
+        kind, lbl = ("entity", "جهة جديدة") if is_ent else ("company", "شركة جديدة")
+        name, ok = QInputDialog.getText(self, f"إضافة {lbl}", f"اسم ال{lbl}:")
+        if not ok or not name.strip():
+            return
+        new_id = sv.lookup_add(kind, name.strip())
+        target = self.entities if is_ent else self.companies
+        cur = list(target.value())
+        if new_id not in cur:
+            cur.append(new_id)
+        target.set_value(cur)
+
+    def _on_report_required_changed(self, required: bool) -> None:
+        self.owner.setEnabled(required)
+        if not required:
+            self.owner.setCurrentIndex(0)
 
     def _scope_changed(self, general: bool) -> None:
         for w in (self.branches, self.departments, self.officers, self.positions):
@@ -127,7 +171,16 @@ class VisitDialog(QDialog):
         self.owner.blockSignals(False)
 
     def _load(self, v: dict) -> None:
-        self.company.set_value(v["company_id"], v["company"])
+        vk = v.get("visitor_kind") or "company"
+        vids = v.get("visitor_ids") or ([v["company_id"]] if v.get("company_id") else [])
+        idx = self.visitor_kind.findData(vk)
+        if idx >= 0:
+            self.visitor_kind.setCurrentIndex(idx)
+        self._on_visitor_kind_changed()
+        if vk == "entity":
+            self.entities.set_value(vids)
+        else:
+            self.companies.set_value(vids)
         self.vtype.set_value(v["visit_type_id"], v["visit_type"])
         self.responsible.set_value(v["responsible_person_id"], v["responsible"])
         self.subject.setPlainText(v["subject"]); self.notes.setPlainText(v["notes"])
@@ -137,8 +190,10 @@ class VisitDialog(QDialog):
                              (self.positions, "position")):
             field.set_value([t["id"] for t in v["targets"] if t["type"] == ttype])
         self.general.setChecked(v["is_general"])
+        self.report_required.setChecked(bool(v.get("report_required", True)))
+        self._on_report_required_changed(self.report_required.isChecked())
         self._reload_owners()
-        if v.get("report_owner"):
+        if v.get("report_owner") and self.report_required.isChecked():
             o = f'{v["report_owner"]["type"]}:{v["report_owner"]["id"]}'
             if self.owner.findData(o) < 0:                                           # مسؤول محفوظ لم يعد ضمن الاختيار: يبقى ظاهرًا ليُصحَّح
                 self.owner.addItem(f"{v['report_owner']['text']}", o)
@@ -146,11 +201,17 @@ class VisitDialog(QDialog):
 
     @safe
     def save(self) -> None:
-        data = {"company_id": self.company.value(), "visit_type_id": self.vtype.value(),
+        vk = self.visitor_kind.currentData() or "company"
+        vids = self.entities.value() if vk == "entity" else self.companies.value()
+        req_rep = self.report_required.isChecked()
+        data = {"visitor_kind": vk, "visitor_ids": vids,
+                "company_id": vids[0] if (vk == "company" and vids) else None,
+                "visit_type_id": self.vtype.value(),
                 "subject": self.subject.toPlainText(), "start_date": self.start.date().toPython(),
                 "end_date": self.end.date().toPython(), "is_general": self.general.isChecked(),
-                "responsible_person_id": self.responsible.value(), "notes": self.notes.toPlainText()}
-        owner = self.owner.currentData()
+                "responsible_person_id": self.responsible.value(), "notes": self.notes.toPlainText(),
+                "report_required": req_rep}
+        owner = self.owner.currentData() if req_rep else None
         data["report_owner_type"], data["report_owner_id"] = (owner.split(":")[0], int(owner.split(":")[1])) if owner else (None, None)
         targets = {"branch": self.branches.value(), "department": self.departments.value(), "person": self.officers.value(),
                    "position": self.positions.value()}
@@ -443,7 +504,8 @@ class VisitsPage(QWidget):
         card.setStyleSheet(f"QFrame#pcard {{ background: white; border: {border}; border-right: 6px solid {color}; border-radius: 10px; }}")
         lay = QVBoxLayout(card); lay.setContentsMargins(12, 8, 12, 8); lay.setSpacing(4)
         head = QHBoxLayout(); head.setSpacing(8)
-        title = QLabel(f"🏢  {v['company']}"); title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
+        vicon = "🏛" if v.get("visitor_kind") == "entity" else "🏢"
+        title = QLabel(f"{vicon}  {v['company']}"); title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;")
         badge = QLabel(v["state"]["label"])
         badge.setStyleSheet(f"background: {color}; color: white; border-radius: 8px; padding: 1px 8px; font-size: 12px; font-weight: bold;")
         when = QLabel(time_text(v)); when.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 13px;")
@@ -456,10 +518,13 @@ class VisitsPage(QWidget):
         meta_parts.append(f"النطاق: {v['scope'] or '—'}")
         if v["responsible"]:
             meta_parts.append(f"المسؤول: {v['responsible']}")
+        rep_line = (f"تقرير النجاح: {'تم تسجيله' if v['has_report'] else 'لم يُسجَّل'}   |   مسؤول التقرير: {v['report_owner_text']}"
+                    if v.get("report_required", True)
+                    else "تقرير النجاح: غير مطلوب (تكتمل الزيارة تلقائيًا بانتهاء موعدها)")
         lines = [
             f"الموضوع: {v['subject']}",
             "   |   ".join(meta_parts),
-            f"تقرير النجاح: {'تم تسجيله' if v['has_report'] else 'لم يُسجَّل'}   |   مسؤول التقرير: {v['report_owner_text']}",
+            rep_line,
         ]
         for text in lines:
             lab = QLabel(text); lab.setWordWrap(True); lab.setStyleSheet("font-size: 13px;")

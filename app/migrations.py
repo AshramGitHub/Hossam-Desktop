@@ -11,7 +11,7 @@ from .security import AppError
 
 log = logging.getLogger(__name__)
 
-LATEST = 31
+LATEST = 32
 
 # رقم النسخة -> أوامر الترحيل (كلها IF NOT EXISTS حتى لا تضر لو تكررت)
 # سجل أحداث التوزيع الإلكتروني للإضافة فقط: يمنع تعديل أي حدث بعد تسجيله (لا تزوير لمن أكد أو متى). يُنشأ هنا وعند إنشاء الجدول لأول مرة.
@@ -501,6 +501,12 @@ STEPS: dict[int, list[str]] = {
         )""",
         "CREATE INDEX IF NOT EXISTS ix_dist_note_revisions_note ON dist_note_revisions (note_id)",
     ],
+    32: [
+        # الزيارات: نوع الزائر (شركة/جهة) + اختيار متعدد للزوار + خيار عدم الحاجة لتقرير نجاح الزيارة
+        "ALTER TABLE visits ADD COLUMN visitor_kind VARCHAR(16) NOT NULL DEFAULT 'company'",
+        "ALTER TABLE visits ADD COLUMN visitor_ids TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE visits ADD COLUMN report_required BOOLEAN NOT NULL DEFAULT 1",
+    ],
 }
 
 
@@ -580,7 +586,12 @@ def run(db_path: Path, backup_dir: Path) -> Path | None:
             conn.execute("BEGIN")
             for step in range(version + 1, LATEST + 1):
                 for statement in STEPS.get(step, []):
-                    conn.execute(statement)
+                    try:
+                        conn.execute(statement)
+                    except sqlite3.OperationalError as exc:
+                        if "duplicate column name" in str(exc).lower() and "add column" in statement.lower():
+                            continue
+                        raise
             conn.execute(f"PRAGMA user_version = {LATEST}")
             conn.execute("COMMIT")
         except Exception:

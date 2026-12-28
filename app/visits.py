@@ -14,7 +14,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 
 from . import clock, security, textutil
-from .database import (KINDS, AuditLog, Branch, Company, Department, Person, Session, Visit, VisitRecord, VisitTarget,
+from .database import (KINDS, AuditLog, Branch, Company, Department, Entity, Person, Session, Visit, VisitRecord, VisitTarget,
                        VisitType)
 from .security import AppError, CurrentUser, require
 from .services import DIST_TARGETS as TARGETS, _audit, _ref_id, _spec, _validate_target     # المرحلة 8: أهداف الزيارة تقبل «العمل الإضافي» أيضًا
@@ -22,6 +22,7 @@ from .services import DIST_TARGETS as TARGETS, _audit, _ref_id, _spec, _validate
 ROLE_RELATED, ROLE_REPORT = "related", "success_report"
 ROLES = {ROLE_RELATED: "مكاتبة/إشارة تخص الزيارة", ROLE_REPORT: "تقرير نجاح الزيارة"}
 DEFAULT_TYPES = ("إتمام بنود معلقة", "زيارة عامة")
+VISITOR_KINDS = {"company": ("شركة", Company), "entity": ("جهة", Entity)}
 
 # حالات الزيارة (تُحسب من التواريخ ووجود تقرير النجاح)
 UPCOMING, TODAY, ONGOING, NEEDS_REPORT, COMPLETED = "upcoming", "today", "ongoing", "needs_report", "completed"
@@ -34,6 +35,31 @@ NOTICES = ("visit_soon", "visit_today", "visit_needs_report")
 SOON_DAYS = 3                                                    # تنبيه قبل موعد الزيارة بثلاثة أيام
 
 
+def _parse_visitor_ids(v: Visit) -> list[int]:
+    raw = (getattr(v, "visitor_ids", "") or "").strip()
+    ids: list[int] = []
+    if raw:
+        for part in raw.split(","):
+            part = part.strip()
+            if part.isdigit() and int(part) > 0 and int(part) not in ids:
+                ids.append(int(part))
+    if not ids and getattr(v, "company_id", None) and int(v.company_id) > 0:
+        ids.append(int(v.company_id))
+    return ids
+
+
+def _visitor_display(s, v: Visit, companies: dict[int, str] | None = None, entities: dict[int, str] | None = None) -> str:
+    vk = (getattr(v, "visitor_kind", None) or "company")
+    ids = _parse_visitor_ids(v)
+    if vk == "entity":
+        emap = entities if entities is not None else {e.id: e.name for e in s.scalars(select(Entity)).all()}
+        names = [emap.get(i, "؟") for i in ids]
+        return "، ".join(names) if names else "؟"
+    cmap = companies if companies is not None else {c.id: c.name for c in s.scalars(select(Company)).all()}
+    names = [cmap.get(i, "؟") for i in ids]
+    return "، ".join(names) if names else "؟"
+
+
 def seed_defaults() -> None:
     """يزرع توصيفات الزيارة الأساسية مرة واحدة فقط (لو القائمة فارغة تمامًا)."""
     with Session() as s, s.begin():
@@ -43,7 +69,7 @@ def seed_defaults() -> None:
             s.add(VisitType(name=name))
 
 
-def visit_state(start: date, end: date, has_report: bool, today: date | None = None) -> dict:
+def visit_state(start: date, end: date, has_report: bool, today: date | None = None, report_required: bool = True) -> dict:
     """حالة الزيارة: key + label + days (قادمة: الأيام المتبقية للبدء، جارية: المتبقية للانتهاء، انتهت: منذ كم يوم)."""
     today = today or clock.now().date()
     if has_report:
@@ -54,6 +80,8 @@ def visit_state(start: date, end: date, has_report: bool, today: date | None = N
         key, days = TODAY, 0
     elif today <= end:
         key, days = ONGOING, (end - today).days
+    elif not report_required:
+        key, days = COMPLETED, None
     else:
         key, days = NEEDS_REPORT, (today - end).days
     return {"key": key, "label": STATE_LABELS[key], "days": days}
@@ -93,7 +121,7 @@ def _check_owner(s, otype, oid, wanted: list, responsible_id, existing: bool = F
 
 
 def save_visit(data: dict, visit_id: int | None = None, targets: dict | None = None) -> int:
-    """إضافة/تعديل زيارة. targets = {"branch": [..], "department": [..], "person": [..]} أو زيارة عامة (is_general)."""
+    """إضافة/تعديل زيارة. يدعم اختيار شركة أو أكثر أو جهة أو أكثر، وخيار هل تحتاج تقرير نجاح."""
     require("visits_manage")
     subject = " ".join((data.get("subject") or "").split())
     if not subject:
@@ -106,19 +134,38 @@ def save_visit(data: dict, visit_id: int | None = None, targets: dict | None = N
     wanted = [] if general else _normalize_targets(targets)
     if not general and not wanted:
         raise AppError("حدّد فرعًا أو قسمًا أو ضابطًا تخصه الزيارة، أو اجعلها زيارة عامة.")
+    vkind = str(data.get("visitor_kind") or "company")
+    if vkind not in VISITOR_KINDS:
+        raise AppError("نوع الزائر غير صحيح (شركة أو جهة).")
+    vlabel, VModel = VISITOR_KINDS[vkind]
+    raw_vids = data.get("visitor_ids")
+    if raw_vids is None and vkind == "company" and data.get("company_id"):
+        raw_vids = [data.get("company_id")]
+    vids = list(dict.fromkeys(int(i) for i in (raw_vids or []) if i))
+    if not vids:
+        raise AppError(f"اختر {vlabel} واحدة على الأقل.")
+
     with Session() as s, s.begin():
         v = s.get(Visit, visit_id) if visit_id else Visit(created_by=security.current().username)
         if visit_id and (v is None or v.is_deleted):
             raise AppError("الزيارة غير موجودة.")
-        if not data.get("company_id"):
-            raise AppError("اختر الشركة.")
-        v.company_id = _ref_id(s, Company, data.get("company_id"), "الشركة", v.company_id)
+        old_vids = set(_parse_visitor_ids(v)) if (visit_id and (v.visitor_kind or "company") == vkind) else set()
+        valid_ids = [_ref_id(s, VModel, i, vlabel, i if i in old_vids else None) for i in vids]
+        v.visitor_kind = vkind
+        v.visitor_ids = ",".join(str(i) for i in valid_ids)
+        v.company_id = valid_ids[0] if vkind == "company" else 0
         v.visit_type_id = _ref_id(s, VisitType, data.get("visit_type_id"), "توصيف الزيارة", v.visit_type_id)
         v.responsible_person_id = _ref_id(s, Person, data.get("responsible_person_id"), "المسؤول عن الزيارة",
                                           v.responsible_person_id)
         v.subject, v.start_date, v.end_date, v.is_general = subject, start, end, general
         v.notes = (data.get("notes") or "").strip()
-        if "report_owner_type" in data:                       # غياب المفتاح = بلا تغيير (الاستدعاءات القديمة)
+        if "report_required" in data:
+            v.report_required = bool(data.get("report_required"))
+        elif not visit_id:
+            v.report_required = True
+        if not v.report_required:
+            v.report_owner_type, v.report_owner_id = None, None
+        elif "report_owner_type" in data:                       # غياب المفتاح = بلا تغيير (الاستدعاءات القديمة)
             v.report_owner_type, v.report_owner_id = _check_owner(s, data.get("report_owner_type"), data.get("report_owner_id"),
                                                                   wanted, v.responsible_person_id)
         else:
@@ -135,7 +182,8 @@ def save_visit(data: dict, visit_id: int | None = None, targets: dict | None = N
             if (ttype, tid) not in current:
                 s.add(VisitTarget(visit_id=v.id, target_type=ttype, target_id=tid))
         _audit(s, "visit_update" if visit_id else "visit_add", "visit", v.id,
-               {"الشركة": s.get(Company, v.company_id).name, "من": str(start), "إلى": str(end), "عامة": general})
+               {vlabel: _visitor_display(s, v), "من": str(start), "إلى": str(end), "عامة": general,
+                "تقرير نجاح": "مطلوب" if v.report_required else "غير مطلوب"})
         invalidate_notices()
         return v.id
 
@@ -149,7 +197,7 @@ def delete_visit(visit_id: int) -> None:
             raise AppError("الزيارة غير موجودة.")
         v.is_deleted, v.deleted_at, v.deleted_by = True, clock.now(), me.username
         linked = s.scalar(select(func.count()).select_from(VisitRecord).where(VisitRecord.visit_id == visit_id)) or 0
-        _audit(s, "visit_delete", "visit", v.id, {"الشركة": s.get(Company, v.company_id).name, "سجلات مرتبطة": linked})
+        _audit(s, "visit_delete", "visit", v.id, {"الزائر": _visitor_display(s, v), "سجلات مرتبطة": linked})
         invalidate_notices()
 
 
@@ -258,10 +306,13 @@ def generate_notices(today: date | None = None) -> int:
         existing = {(r[0], r[1]) for r in s.execute(select(AuditLog.entity_id, AuditLog.action).where(
             AuditLog.entity == "visit", AuditLog.action.in_(NOTICES))).all()}
         companies = {c.id: c.name for c in s.scalars(select(Company)).all()}
+        entities = {e.id: e.name for e in s.scalars(select(Entity)).all()}
         for v in vlist:
-            action = _notice_for(visit_state(v.start_date, v.end_date, v.id in reported, today))
+            req_rep = bool(getattr(v, "report_required", True))
+            action = _notice_for(visit_state(v.start_date, v.end_date, v.id in reported, today, report_required=req_rep))
             if action and (v.id, action) not in existing:
-                _audit(s, action, "visit", v.id, {"الشركة": companies.get(v.company_id, "؟"),
+                vlabel = VISITOR_KINDS.get(v.visitor_kind or "company", ("شركة", Company))[0]
+                _audit(s, action, "visit", v.id, {vlabel: _visitor_display(s, v, companies, entities),
                                                    "من": str(v.start_date), "إلى": str(v.end_date)}, user=SYSTEM)
                 created += 1
     return created
@@ -275,8 +326,10 @@ def relevant_visit_events(s, events: list) -> dict:
     out = {}
     for a in events:
         v = visits_by_id.get(a.entity_id)
-        if v is not None and _notice_for(visit_state(v.start_date, v.end_date, v.id in reported)) == a.action:
-            out[a.id] = v
+        if v is not None:
+            req_rep = bool(getattr(v, "report_required", True))
+            if _notice_for(visit_state(v.start_date, v.end_date, v.id in reported, report_required=req_rep)) == a.action:
+                out[a.id] = v
     return out
 
 
@@ -285,13 +338,14 @@ def notice_view(d: dict, v: Visit) -> tuple[str, str, str]:
     tail = ((f" — {d['scope']}" if d["scope"] else "") + (f" — المسؤول: {d['responsible']}" if d["responsible"] else "")
             + (f" — مسؤول التقرير: {d['report_owner_text']}" if d.get("report_owner") else ""))
     day = lambda x: x.strftime("%d/%m/%Y")                                              # noqa: E731
+    vlabel = d.get("visitor_label", "شركة")
     key, days = d["state"]["key"], d["state"]["days"]
     if key == UPCOMING:
         when = "غدًا" if days == 1 else f"بعد {days} أيام"
-        return "📅", "visit_soon", f"زيارة شركة {d['company']} {when} ({day(v.start_date)}){tail}"
+        return "📅", "visit_soon", f"زيارة {vlabel} {d['company']} {when} ({day(v.start_date)}){tail}"
     if key in (TODAY, ONGOING):
-        return "🏢", "visit_today", f"زيارة شركة {d['company']} " + ("موعدها اليوم" if key == TODAY else "جارية الآن") + tail
-    return "⚠", "visit_needs_report", (f"زيارة شركة {d['company']} انتهت ({day(v.end_date)}) "
+        return "🏢", "visit_today", f"زيارة {vlabel} {d['company']} " + ("موعدها اليوم" if key == TODAY else "جارية الآن") + tail
+    return "⚠", "visit_needs_report", (f"زيارة {vlabel} {d['company']} انتهت ({day(v.end_date)}) "
                                       f"ولم يُسجَّل تقرير نجاحها{tail}")
 
 
@@ -344,6 +398,7 @@ def visit_dicts(s, vlist: list, today: date | None = None) -> list[dict]:
     tgts = _in_chunks(s, lambda part: select(VisitTarget).where(VisitTarget.visit_id.in_(part)).order_by(VisitTarget.id), ids)
     live = _live_records(s, links)
     companies = {c.id: c.name for c in s.scalars(select(Company)).all()}
+    entities = {e.id: e.name for e in s.scalars(select(Entity)).all()}
     types = {t.id: t.name for t in s.scalars(select(VisitType)).all()}
     persons = {p.id: p.label for p in s.scalars(select(Person)).all()}
     names = {ttype: {o.id: getattr(o, "label", o.name) for o in s.scalars(select(model)).all()} for ttype, (model, _l) in TARGETS.items()}
@@ -365,23 +420,33 @@ def visit_dicts(s, vlist: list, today: date | None = None) -> list[dict]:
                 "date": rec.date, "roles": []})
             item["roles"].append(l.role)
         has_report = any(ROLE_REPORT in r["roles"] and r["type"] == "صادر" for r in records.values())
+        req_rep = bool(getattr(v, "report_required", True))
         owner = None
-        if v.report_owner_type in TARGETS and v.report_owner_id:
+        if req_rep and v.report_owner_type in TARGETS and v.report_owner_id:
             o_name = names[v.report_owner_type].get(v.report_owner_id, "؟")
             owner = {"type": v.report_owner_type, "id": v.report_owner_id, "name": o_name,
                      "text": f"{TARGETS[v.report_owner_type][1]}: {o_name}"}
         targets = [{"type": t.target_type, "id": t.target_id, "label": TARGETS[t.target_type][1],
                     "name": names[t.target_type].get(t.target_id, "؟")} for t in tgts_by.get(v.id, [])]
-        out.append({"id": v.id, "company_id": v.company_id, "company": companies.get(v.company_id, "؟"),
+        vkind = (getattr(v, "visitor_kind", None) or "company").strip().lower()
+        if vkind not in VISITOR_KINDS:
+            vkind = "company"
+        vids = _parse_visitor_ids(v)
+        vlabel = VISITOR_KINDS[vkind][0]
+        vdisplay = _visitor_display(s, v, companies, entities)
+        out.append({"id": v.id, "company_id": v.company_id, "company": vdisplay,
+                    "visitor_kind": vkind, "visitor_ids": vids, "visitor_label": vlabel,
                     "visit_type_id": v.visit_type_id, "visit_type": types.get(v.visit_type_id, ""), "subject": v.subject,
                     "start_date": v.start_date, "end_date": v.end_date, "is_general": v.is_general,
                     "responsible_person_id": v.responsible_person_id,
                     "responsible": persons.get(v.responsible_person_id, ""),
                     "notes": v.notes, "is_deleted": v.is_deleted, "targets": targets,
                     "scope": "زيارة عامة" if v.is_general else "، ".join(f"{t['label']}: {t['name']}" for t in targets),
-                    "report_owner": owner, "report_owner_text": owner["text"] if owner else "غير محدد",
+                    "report_required": req_rep,
+                    "report_owner": owner,
+                    "report_owner_text": (owner["text"] if owner else "غير محدد") if req_rep else "لا يلزم تقرير نجاح",
                     "records": list(records.values()), "has_report": has_report,
-                    "state": visit_state(v.start_date, v.end_date, has_report, today)})
+                    "state": visit_state(v.start_date, v.end_date, has_report, today, report_required=req_rep)})
     return out
 
 
@@ -420,7 +485,8 @@ def filter_visits(rows: list[dict], company_id: int | None = None, visit_type_id
     النطاق (general عامة / specific محددة)، التقرير (with بتقرير / without بلا تقرير)، والفترة (أي زيارة تتقاطع فترتها مع المحددة)."""
     out = []
     for v in rows:
-        if company_id and v["company_id"] != company_id:
+        if company_id and not (v.get("visitor_kind", "company") == "company"
+                               and (company_id in v.get("visitor_ids", []) or v["company_id"] == company_id)):
             continue
         if visit_type_id and v["visit_type_id"] != visit_type_id:
             continue
@@ -452,7 +518,6 @@ def visits_of_record(kind: str, record_id: int) -> list[dict]:
             v = s.get(Visit, l.visit_id)
             if v is None or v.is_deleted:
                 continue
-            company = s.get(Company, v.company_id)
-            out.append({"visit_id": v.id, "company": company.name if company else "؟", "start_date": v.start_date,
+            out.append({"visit_id": v.id, "company": _visitor_display(s, v), "start_date": v.start_date,
                         "end_date": v.end_date, "role": l.role, "role_label": ROLES.get(l.role, l.role)})
         return out

@@ -524,6 +524,9 @@ class Visit(Base):
     deleted_by: Mapped[str] = mapped_column(String(60), default="")
     report_owner_type: Mapped[str | None] = mapped_column(String(12), nullable=True)   # مسؤول تقرير النجاح: branch/department/person/position (NULL = غير محدد)
     report_owner_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    visitor_kind: Mapped[str] = mapped_column(String(16), default="company", server_default="company")  # company / entity
+    visitor_ids: Mapped[str] = mapped_column(Text, default="", server_default="")                       # أرقام الشركات أو الجهات مفصولة بفاصلة
+    report_required: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")            # هل تحتاج الزيارة تقرير نجاح؟
 
 
 class VisitTarget(Base):
