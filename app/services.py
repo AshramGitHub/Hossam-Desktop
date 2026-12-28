@@ -25,7 +25,7 @@ from sqlalchemy.orm import selectinload
 
 from . import attachment_store as astore, clock, database as _db, dist_rules, links, migrations, security, textutil, workflow
 from .database import (STORAGE_IS_NETWORK, AppSession, FixedDistributionTarget, RecordOpen, db_lock, ATTACH_DIR, BACKUP_DIR, DATA_DIR, DB_PATH, EXPORT_DIR, LOG_DIR, SETTINGS_PATH,
-                       KINDS, Attachment, AuditLog, Base, Branch, Company, Correspondence, Department, Entity, RecordEntity, Visit, VisitType, VoyageCategory,
+                       KINDS, Attachment, AuditLog, Base, Branch, Company, Correspondence, Department, Entity, RecordEntity, Visit, VisitEntity, VisitType, VoyageCategory,
                        DistributionEvent, Person, Position, PositionPerson, Presentation, RecordTargetLog, NotificationRead, RecordLink, RecordTarget, Session, Signal, User, engine)
 from .security import AppError, CurrentUser, PermissionDenied, require
 
@@ -52,7 +52,8 @@ REF_FIELDS = {"department_id": (Department, "القسم"), "origin_entity_id": (
               "directed_entity_id": (Entity, "الجهة الوارد إليها")}
 LOOKUPS = {"entity": (Entity, "الجهات"), "branch": (Branch, "القيادة/الأفرع"),
            "department": (Department, "الأقسام"), "person": (Person, "الأشخاص"),
-           "company": (Company, "الشركات"), "visit_type": (VisitType, "توصيفات الزيارات"),
+           "company": (Company, "الشركات"), "visit_entity": (VisitEntity, "جهات الزيارات"),
+           "visit_type": (VisitType, "توصيفات الزيارات"),
            "voyage_category": (VoyageCategory, "بنود طلعات الإبحار"), "position": (Position, "الأعمال الإضافية"),
            "voyage_crew": (Person, "طاقم السفينة أثناء طلعات الإبحار")}
 # قائمتان على جدول الأشخاص نفسه (persons.pool): «person» = طاقم السفينة (التوزيعات والاختيارات العامة)، «voyage_crew» = المشاركون في طلعات الإبحار.
@@ -642,6 +643,13 @@ def lookup_usage(kind: str, item_id: int) -> list[str]:
                 n = s.execute(text(f"SELECT COUNT(*) FROM {table} WHERE target_type = :t AND target_id = :i"), {"t": ttype, "i": item_id}).scalar() or 0
                 if n:
                     out.append(f"{table}: {n}")
+        if kind in ("visit_entity", "company"):
+            vk = "entity" if kind == "visit_entity" else "company"
+            n = s.execute(text(
+                "SELECT COUNT(*) FROM visits WHERE visitor_kind = :vk AND (',' || visitor_ids || ',') LIKE :pat"
+            ), {"vk": vk, "pat": f"%,{item_id},%"}).scalar() or 0
+            if n and not any(x.startswith("visits") for x in out):
+                out.append(f"visits.visitor_ids: {n}")
     return out
 
 
@@ -770,7 +778,7 @@ def lookup_add(kind: str, name: str, branch_id: int | None = None, department_id
                rank: str = "", specialty: str = "", crew_category: str = "", position_ids=None, in_both: bool = False) -> int:
     """إضافة عنصر. المحرر يقدر يضيف جهة/قسم أثناء تسجيل مكاتبة، وباقي القوائم للمدير.
     للأشخاص: position_ids = أعمالهم الإضافية (None = بلا)، وin_both = إتاحة الشخص في القائمتين (طاقم السفينة وطاقم الطلعات)."""
-    perm = ("visits_manage" if kind in ("company", "visit_type")
+    perm = ("visits_manage" if kind in ("company", "visit_entity", "visit_type")
             else "voyages_manage" if kind == "voyage_category"
             else "add_list_item" if kind in ("entity", "department")
             else "manage_lists")

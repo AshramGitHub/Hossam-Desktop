@@ -14,7 +14,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 
 from . import clock, security, textutil
-from .database import (KINDS, AuditLog, Branch, Company, Department, Entity, Person, Session, Visit, VisitRecord, VisitTarget,
+from .database import (KINDS, AuditLog, Branch, Company, Department, Entity, Person, Session, Visit, VisitEntity, VisitRecord, VisitTarget,
                        VisitType)
 from .security import AppError, CurrentUser, require
 from .services import DIST_TARGETS as TARGETS, _audit, _ref_id, _spec, _validate_target     # المرحلة 8: أهداف الزيارة تقبل «العمل الإضافي» أيضًا
@@ -22,7 +22,7 @@ from .services import DIST_TARGETS as TARGETS, _audit, _ref_id, _spec, _validate
 ROLE_RELATED, ROLE_REPORT = "related", "success_report"
 ROLES = {ROLE_RELATED: "مكاتبة/إشارة تخص الزيارة", ROLE_REPORT: "تقرير نجاح الزيارة"}
 DEFAULT_TYPES = ("إتمام بنود معلقة", "زيارة عامة")
-VISITOR_KINDS = {"company": ("شركة", Company), "entity": ("جهة", Entity)}
+VISITOR_KINDS = {"company": ("شركة", Company), "entity": ("جهة", VisitEntity)}
 
 # حالات الزيارة (تُحسب من التواريخ ووجود تقرير النجاح)
 UPCOMING, TODAY, ONGOING, NEEDS_REPORT, COMPLETED = "upcoming", "today", "ongoing", "needs_report", "completed"
@@ -52,7 +52,7 @@ def _visitor_display(s, v: Visit, companies: dict[int, str] | None = None, entit
     vk = (getattr(v, "visitor_kind", None) or "company")
     ids = _parse_visitor_ids(v)
     if vk == "entity":
-        emap = entities if entities is not None else {e.id: e.name for e in s.scalars(select(Entity)).all()}
+        emap = entities if entities is not None else {e.id: e.name for e in s.scalars(select(VisitEntity)).all()}
         names = [emap.get(i, "؟") for i in ids]
         return "، ".join(names) if names else "؟"
     cmap = companies if companies is not None else {c.id: c.name for c in s.scalars(select(Company)).all()}
@@ -306,7 +306,7 @@ def generate_notices(today: date | None = None) -> int:
         existing = {(r[0], r[1]) for r in s.execute(select(AuditLog.entity_id, AuditLog.action).where(
             AuditLog.entity == "visit", AuditLog.action.in_(NOTICES))).all()}
         companies = {c.id: c.name for c in s.scalars(select(Company)).all()}
-        entities = {e.id: e.name for e in s.scalars(select(Entity)).all()}
+        entities = {e.id: e.name for e in s.scalars(select(VisitEntity)).all()}
         for v in vlist:
             req_rep = bool(getattr(v, "report_required", True))
             action = _notice_for(visit_state(v.start_date, v.end_date, v.id in reported, today, report_required=req_rep))
@@ -398,7 +398,7 @@ def visit_dicts(s, vlist: list, today: date | None = None) -> list[dict]:
     tgts = _in_chunks(s, lambda part: select(VisitTarget).where(VisitTarget.visit_id.in_(part)).order_by(VisitTarget.id), ids)
     live = _live_records(s, links)
     companies = {c.id: c.name for c in s.scalars(select(Company)).all()}
-    entities = {e.id: e.name for e in s.scalars(select(Entity)).all()}
+    entities = {e.id: e.name for e in s.scalars(select(VisitEntity)).all()}
     types = {t.id: t.name for t in s.scalars(select(VisitType)).all()}
     persons = {p.id: p.label for p in s.scalars(select(Person)).all()}
     names = {ttype: {o.id: getattr(o, "label", o.name) for o in s.scalars(select(model)).all()} for ttype, (model, _l) in TARGETS.items()}

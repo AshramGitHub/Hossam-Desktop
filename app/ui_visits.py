@@ -6,8 +6,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFram
                                QListWidgetItem, QMenu, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from . import security, services as sv, visits as vs
-from .ui import (REFRESH_TIP, ActiveFiltersBar, DateRangeFilter, FilterBar, LookupPicker, MultiSelect, SegmentBar, SelectRecordDialog, ask, fmt, info, make_button,
-                 make_date_edit, open_record_attachments, page_title, safe)
+from .ui import (REFRESH_TIP, ActiveFiltersBar, DateRangeFilter, FilterBar, LookupPicker, MultiSelect, SegmentBar, SelectRecordDialog,
+                 _state_get, _state_set, ask, fmt, info, make_button, make_date_edit, open_record_attachments, page_title, safe)
 
 STATE_COLORS = {vs.TODAY: "#d97706", vs.ONGOING: "#0f766e", vs.UPCOMING: "#1d4ed8",
                 vs.NEEDS_REPORT: "#c62828", vs.COMPLETED: "#15803d"}
@@ -59,11 +59,17 @@ class VisitDialog(QDialog):
         self.visit_id = visit_id
         self.saved_id: int | None = None
         self.setWindowTitle("تعديل زيارة" if visit_id else "إضافة زيارة")
-        self.resize(650, 740)
-        self.visitor_kind = _filter_combo([("🏢  شركة", "company"), ("🏛  جهة", "entity")])
-        self.visitor_kind.setMinimumHeight(34)
+        self.setMinimumSize(460, 420)
+        saved_sz = _state_get("dialog_sizes", "visit_dialog", [560, 560])
+        try:
+            w, h = max(460, int(saved_sz[0])), max(420, int(saved_sz[1]))
+        except Exception:
+            w, h = 560, 560
+        self.resize(w, h)
+        self.visitor_kind = _filter_combo([("🏢  شركة", "company"), ("🏛  جهة عامة", "entity")])
+        self.visitor_kind.setMinimumHeight(32)
         self.companies = MultiSelect("company", "الشركات الزائرة")
-        self.entities = MultiSelect("entity", "الجهات الزائرة")
+        self.entities = MultiSelect("visit_entity", "الجهات العامة الزائرة")
         self.entities.setVisible(False)
         self.btn_add_visitor = make_button("+ جديد", self._quick_add_visitor, "success")
         self.btn_add_visitor.setFixedWidth(74)
@@ -74,9 +80,14 @@ class VisitDialog(QDialog):
         self.visitor_kind.currentIndexChanged.connect(self._on_visitor_kind_changed)
 
         self.vtype = LookupPicker("visit_type", "توصيف الزيارة")
-        self.subject = QPlainTextEdit(); self.subject.setFixedHeight(70)
+        self.subject = QPlainTextEdit(); self.subject.setFixedHeight(52)
         self.start, self.end = make_date_edit(), make_date_edit()
         self.start.dateChanged.connect(lambda d: self.end.setDate(d) if self.end.date() < d else None)
+        dates_row = QWidget()
+        dr = QHBoxLayout(dates_row); dr.setContentsMargins(0, 0, 0, 0); dr.setSpacing(8)
+        lbl_to = QLabel("إلى:"); lbl_to.setObjectName("fieldLabel")
+        dr.addWidget(self.start, 1); dr.addWidget(lbl_to); dr.addWidget(self.end, 1)
+
         self.general = QCheckBox("زيارة عامة للمكان (بدون فرع أو قسم أو ضابط محدد)")
         self.branches = MultiSelect("branch", "الأفرع")
         self.departments = MultiSelect("department", "الأقسام", self.branches)
@@ -84,52 +95,72 @@ class VisitDialog(QDialog):
         self.officers = MultiSelect("person", "الضباط")
         self.positions = MultiSelect("position", "الأعمال الإضافية")            # المرحلة 8: ربط الزيارة بعمل إضافي من القائمة الموجودة
         self.responsible = LookupPicker("person", "المسؤول عن الزيارة")
-        self.report_required = QCheckBox("هذه الزيارة تحتاج تقرير نجاح (إلغاء العلامة يعني اكتمال مسارها تلقائيًا بانتهاء موعدها)")
+        self.report_required = QCheckBox("تحتاج تقرير نجاح (إلغاء العلامة يُنهي مسارها تلقائيًا بانتهاء موعدها)")
         self.report_required.setChecked(True)
         self.report_required.toggled.connect(self._on_report_required_changed)
-        self.owner = QComboBox(); self.owner.setMinimumHeight(34)             # مسؤول تقرير النجاح (من جهات الزيارة)
+        self.owner = QComboBox(); self.owner.setMinimumHeight(32)             # مسؤول تقرير النجاح (من جهات الزيارة)
         for w in (self.branches, self.departments, self.officers, self.positions):
             w.changed.connect(self._reload_owners)
         self.responsible.combo.currentIndexChanged.connect(self._reload_owners)
-        self.notes = QPlainTextEdit(); self.notes.setFixedHeight(60)
+        self.notes = QPlainTextEdit(); self.notes.setFixedHeight(44)
         self.general.toggled.connect(self._scope_changed)
 
-        form = QFormLayout()
+        form_host = QWidget()
+        form = QFormLayout(form_host)
+        form.setContentsMargins(4, 4, 4, 4)
+        form.setVerticalSpacing(6)
+        form.setHorizontalSpacing(10)
         for label, widget in (("نوع الزائر *", self.visitor_kind), (self.visitor_label, self.visitor_row),
                               ("توصيف الزيارة", self.vtype),
-                              ("موضوع / وصف الزيارة *", self.subject), ("من تاريخ *", self.start), ("إلى تاريخ", self.end),
+                              ("موضوع / وصف الزيارة *", self.subject), ("الفترة (من / إلى) *", dates_row),
                               ("", self.general), ("الأفرع", self.branches), ("الأقسام", self.departments),
                               ("الضباط", self.officers), ("الأعمال الإضافية", self.positions),
                               ("المسؤول عن الزيارة", self.responsible), ("", self.report_required),
                               ("مسؤول تقرير النجاح", self.owner), ("ملاحظات", self.notes)):
             lab = label if isinstance(label, QLabel) else QLabel(label)
             lab.setObjectName("fieldLabel"); form.addRow(lab, widget)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(form_host)
+
         row = QHBoxLayout()
         btn_save = make_button("حفظ", self.save, "success"); btn_save.setDefault(True)
         row.addWidget(btn_save)
         row.addWidget(make_button("إلغاء", self.reject, "gray"))
         row.addStretch()
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(6)
         layout.addWidget(page_title("تعديل زيارة" if visit_id else "زيارة جديدة"))
-        layout.addWidget(QLabel("اختر نوع الزائر (شركة أو جهة) ويمكن تحديد أكثر من شركة/جهة، وحدّد النطاق وما إذا كانت تحتاج تقرير نجاح."))
-        layout.addLayout(form)
+        sub_lbl = QLabel("اختر نوع الزائر (شركة أو جهة عامة) ويمكن تحديد أكثر من عنصر، وحدّد النطاق وما إذا كانت تحتاج تقرير نجاح.")
+        sub_lbl.setObjectName("pageSub"); sub_lbl.setWordWrap(True)
+        layout.addWidget(sub_lbl)
+        layout.addWidget(scroll, 1)
         layout.addLayout(row)
         from PySide6.QtGui import QKeySequence, QShortcut
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save)
         if visit_id:
             self._load(vs.get_visit(visit_id))
 
+    def done(self, r: int) -> None:
+        try:
+            _state_set("dialog_sizes", "visit_dialog", [max(460, self.width()), max(420, self.height())])
+        except Exception:
+            pass
+        super().done(r)
+
     def _on_visitor_kind_changed(self) -> None:
         is_ent = self.visitor_kind.currentData() == "entity"
         self.companies.setVisible(not is_ent)
         self.entities.setVisible(is_ent)
-        self.visitor_label.setText("الجهات *" if is_ent else "الشركات *")
+        self.visitor_label.setText("الجهات العامة *" if is_ent else "الشركات *")
 
     @safe
     def _quick_add_visitor(self) -> None:
         from PySide6.QtWidgets import QInputDialog
         is_ent = self.visitor_kind.currentData() == "entity"
-        kind, lbl = ("entity", "جهة جديدة") if is_ent else ("company", "شركة جديدة")
+        kind, lbl = ("visit_entity", "جهة عامة جديدة") if is_ent else ("company", "شركة جديدة")
         name, ok = QInputDialog.getText(self, f"إضافة {lbl}", f"اسم ال{lbl}:")
         if not ok or not name.strip():
             return

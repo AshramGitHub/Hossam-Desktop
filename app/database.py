@@ -493,6 +493,16 @@ class Company(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
 
 
+class VisitEntity(Base):
+    """الجهات العامة التي تزور المكان (قائمة مستقلة تمامًا عن جهات المكاتبات في إدارة القوائم)."""
+    __tablename__ = "visit_entities"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
+
+
 class VisitType(Base):
     """توصيف الزيارة (إتمام بنود معلقة، زيارة عامة، ...) قابل للإضافة مستقبلًا."""
     __tablename__ = "visit_types"

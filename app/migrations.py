@@ -11,7 +11,7 @@ from .security import AppError
 
 log = logging.getLogger(__name__)
 
-LATEST = 32
+LATEST = 33
 
 # رقم النسخة -> أوامر الترحيل (كلها IF NOT EXISTS حتى لا تضر لو تكررت)
 # سجل أحداث التوزيع الإلكتروني للإضافة فقط: يمنع تعديل أي حدث بعد تسجيله (لا تزوير لمن أكد أو متى). يُنشأ هنا وعند إنشاء الجدول لأول مرة.
@@ -506,6 +506,16 @@ STEPS: dict[int, list[str]] = {
         "ALTER TABLE visits ADD COLUMN visitor_kind VARCHAR(16) NOT NULL DEFAULT 'company'",
         "ALTER TABLE visits ADD COLUMN visitor_ids TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE visits ADD COLUMN report_required BOOLEAN NOT NULL DEFAULT 1",
+    ],
+    33: [
+        # جهات الزيارات العامة (قائمة مستقلة عن جهات المكاتبات في إدارة القوائم)
+        """CREATE TABLE IF NOT EXISTS visit_entities (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            name VARCHAR(200) NOT NULL UNIQUE,
+            is_active BOOLEAN NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_visit_entities_name ON visit_entities (name)",
     ],
 }
 
