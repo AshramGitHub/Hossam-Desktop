@@ -633,6 +633,7 @@ class PendingPage(QWidget):
         self.segments = SegmentBar([("all", "📋  الكل"), ("response", "↩  الردود"),
                                     ("present", "👁  العرض"),
                                     ("unassigned", "❓  لم يُسند"), ("dist", "📬  التوزيعات الإلكترونية"),
+                                    ("notes", "📝  ملاحظات التوزيع"),
                                     ("visits", "🏢  زيارات تحتاج تقريرًا / متابعة"),
                                     ("voyages", "⚓  طلعات إبحار تحتاج متابعة"),
                                     ("done", "✅  مهام أنجزت")], "all")
@@ -678,6 +679,7 @@ class PendingPage(QWidget):
         layout.addWidget(self.segments); layout.addWidget(self.active_filters); layout.addWidget(self.panel_card)
         layout.addWidget(self.summary); layout.addWidget(self.scroll, 1)
         self._dist_view = None                                            # تحميل كسول لقسم التوزيعات (يُبنى عند فتح تبويبه فقط لتسريع فتح مركز المتابعة)
+        self._notes_view = None                                           # تحميل كسول لقسم ملاحظات التوزيع الإلكتروني
         self._morning_mode = False
         self._morning_view = None
         self.items: list[dict] = []
@@ -686,6 +688,7 @@ class PendingPage(QWidget):
         self._last_sig = None                                           # بصمة آخر تحميل لتفادي إعادة الاستعلام والرسم إن لم تتغير البيانات
         self._lists_dirty = False
         self._dist_dirty = True
+        self._notes_dirty = True
         self._visit_helper = None
         self._voyage_helper = None
 
@@ -697,6 +700,15 @@ class PendingPage(QWidget):
             self._dist_view.setVisible(False)
             self._main_layout.addWidget(self._dist_view, 1)
         return self._dist_view
+
+    @property
+    def notes_view(self):
+        if self._notes_view is None:
+            from .ui_distribution import DistNotesFollowupPanel
+            self._notes_view = DistNotesFollowupPanel(on_change=lambda: self.refresh(force=True))
+            self._notes_view.setVisible(False)
+            self._main_layout.addWidget(self._notes_view, 1)
+        return self._notes_view
 
     @property
     def visit_helper(self):
@@ -796,22 +808,25 @@ class PendingPage(QWidget):
         follow_visits = sorted((v for v in scoped_visits if vs.needs_followup(v)),
                                key=lambda v: (v["state"]["key"] != vs.NEEDS_REPORT, v["end_date"] if v["state"]["key"] == vs.NEEDS_REPORT else v["start_date"]))
         counts["visits"], counts["voyages"] = len(follow_visits), len(voy_rows)
-        from . import distribution as dist
+        from . import dist_notes as dn, distribution as dist
         dist_rows = dist.group_followup(dist.pending_followup(honor_view_as=True))                   # سجلات توزيعات تحتاج تأكيد اطلاع (فور الإضافة، بلا مهلة؛ ضمن نطاق العرض؛ كل سجل مرة)
         counts["dist"] = len(dist_rows)
+        notes_counts = dn.followup_notes(status="pending", honor_view_as=True)["counts"]
+        counts["notes"] = notes_counts["pending"]
         viewing = viewscope.view_as_info() is not None                       # التقرير والتصدير يخصان حساب المدير الفعلي لا الحساب المعروض: يُوقفان أثناء العرض
         self.btn_report.setEnabled(not viewing); self.btn_export.setEnabled(security.can("export") and not viewing)
         tip = "غير متاح أثناء «عرض حساب شخص»: يخص حسابك الفعلي. ارجع إلى «ما يخص حسابي» أو «عرض جميع البيانات»." if viewing else ""
         self.btn_report.setToolTip(tip); self.btn_export.setToolTip(tip)
-        # «الكل» = المكاتبات والإشارات + الزيارات التي تحتاج تقريرًا + طلعات الإبحار التي تحتاج متابعة. فلاتر السجلات
+        # «الكل» = المكاتبات والإشارات + الزيارات التي تحتاج تقريرًا + طلعات الإبحار التي تحتاج متابعة + التوزيعات وملاحظاتها. فلاتر السجلات
         # (الفرع/القسم/النوع/التاريخ...) تخص المكاتبات والإشارات فقط، فعند استعمالها تُخفى الزيارات والطلعات من «الكل».
         extras = dataclasses.replace(flt, scoped=False) == reports.Filters()          # نطاق العرض ليس فلترًا يختاره المستخدم
-        counts["all"] = n_records + (len(needs) + len(voy_rows) + len(dist_rows) if extras else 0)
+        counts["all"] = n_records + (len(needs) + len(voy_rows) + len(dist_rows) + counts["notes"] if extras else 0)
         self.segments.set_counts(counts)
         self._cache = {"needs": needs, "follow_visits": follow_visits, "voy_rows": voy_rows,
                        "voy_has_links": need_links, "dist_rows": dist_rows, "extras": extras}
         self._last_sig = sig
         self._dist_dirty = True
+        self._notes_dirty = True
         self._render_current()
 
     def _render_current(self) -> None:
@@ -834,6 +849,8 @@ class PendingPage(QWidget):
                 w.setVisible(False)
             if self._dist_view is not None:
                 self._dist_view.setVisible(False)
+            if self._notes_view is not None:
+                self._notes_view.setVisible(False)
             self._ensure_morning_view().setVisible(True)
             self._ensure_morning_view().refresh()
             return
@@ -842,18 +859,32 @@ class PendingPage(QWidget):
         if self._morning_view is not None:
             self._morning_view.setVisible(False)
         is_dist = seg == "dist"
+        is_notes = seg == "notes"
+        is_sub = is_dist or is_notes
         for w in (self.summary, self.scroll):
-            w.setVisible(not is_dist)
-        self.active_filters.setVisible(bool(panel_active_chips(self.panel)) and not is_dist)
-        self.panel_card.setVisible(self.toggle.isChecked() and not is_dist)
+            w.setVisible(not is_sub)
+        self.active_filters.setVisible(bool(panel_active_chips(self.panel)) and not is_sub)
+        self.panel_card.setVisible(self.toggle.isChecked() and not is_sub)
         if is_dist:
+            if self._notes_view is not None:
+                self._notes_view.setVisible(False)
             self.dist_view.setVisible(True)
             if self._dist_dirty:
                 self.dist_view.refresh()
                 self._dist_dirty = False
             return
+        if is_notes:
+            if self._dist_view is not None:
+                self._dist_view.setVisible(False)
+            self.notes_view.setVisible(True)
+            if self._notes_dirty:
+                self.notes_view.refresh()
+                self._notes_dirty = False
+            return
         if self._dist_view is not None:
             self._dist_view.setVisible(False)
+        if self._notes_view is not None:
+            self._notes_view.setVisible(False)
         self.scroll.setUpdatesEnabled(False)
         try:
             if seg == "visits":

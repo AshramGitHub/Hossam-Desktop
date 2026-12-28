@@ -192,3 +192,244 @@ def list_record_notes(kind: str, record_id: int) -> list[dict]:
                 "targets_summary": " | ".join(parts),
             })
         return out
+
+
+# ---------------------------------------------------------------- واجهة المستلم وتأكيد الاطلاع والفهم + مركز المتابعة
+def _target_name_map(s, targets: list[DistNoteTarget]) -> dict[tuple[str, int], str]:
+    by_type: dict[str, set[int]] = {}
+    for t in targets:
+        by_type.setdefault(t.target_type, set()).add(t.target_id)
+    out: dict[tuple[str, int], str] = {}
+    for tt, ids in by_type.items():
+        M = _MODELS.get(tt)
+        if M is None or not ids:
+            continue
+        for obj in s.scalars(select(M).where(M.id.in_(ids))).all():
+            out[(tt, obj.id)] = getattr(obj, "label", None) or obj.name
+    return out
+
+
+def _actor_display_name(s, user) -> str:
+    if user.person_id:
+        p = s.get(Person, user.person_id)
+        if p is not None:
+            return p.label
+    return user.full_name or user.username
+
+
+def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = False, now=None) -> list[dict]:
+    """بناء عرض تفصيلي للملاحظات مع حالة التأكيد الفعلي لكل هدف، مقيَّدًا بنطاق الحساب عند الحاجة."""
+    if not notes:
+        return []
+    from datetime import timedelta
+    from . import distribution as dist, viewscope
+    from .database import User
+
+    now = now or clock.now()
+    due_td = timedelta(days=dist.due_days())
+    scope = viewscope.visible_scope(s, me, honor_view_as)
+    viewing_other = bool(honor_view_as and viewscope.view_as_info() is not None)
+    user = s.get(User, me.id)
+    my_scope = viewscope.account_scope(s, user) if (user is not None and user.is_active and not viewing_other) else frozenset()
+
+    nids = [n.id for n in notes]
+    all_targets = list(s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id.in_(nids))).all())
+    all_acks = list(s.scalars(select(DistNoteAck).where(DistNoteAck.note_id.in_(nids))).all())
+    names = _target_name_map(s, all_targets)
+
+    t_by_note: dict[int, list[DistNoteTarget]] = {}
+    for t in all_targets:
+        t_by_note.setdefault(t.note_id, []).append(t)
+
+    # (note_id, note_version, target_type, target_id) -> DistNoteAck
+    ack_map: dict[tuple[int, int, str, int], DistNoteAck] = {
+        (a.note_id, a.note_version, a.target_type, a.target_id): a for a in all_acks
+    }
+    # خريطة السجلات لعرض اسم ورقم المكاتبة/الإشارة المرتبطة
+    rec_map: dict[tuple[str, int], object] = {}
+    for k, spec in KINDS.items():
+        rids = {n.record_id for n in notes if n.kind == k}
+        if rids:
+            R = spec["record"]
+            for r in s.scalars(select(R).where(R.id.in_(rids), R.is_deleted.is_(False))).all():
+                rec_map[(k, r.id)] = r
+
+    out: list[dict] = []
+    for n in notes:
+        rec = rec_map.get((n.kind, n.record_id))
+        if rec is None:
+            continue
+        ntargets = t_by_note.get(n.id, [])
+        if scope is not None:
+            ntargets = [t for t in ntargets if (t.target_type, t.target_id) in scope]
+            if not ntargets:
+                continue
+
+        since = n.updated_at if (n.version > 1 and n.updated_at) else n.created_at
+        details: list[dict] = []
+        confirmed_cnt = overdue_cnt = 0
+        my_pending: list[tuple[str, int]] = []
+        my_confirmed_by: list[str] = []
+
+        for t in ntargets:
+            ack = ack_map.get((n.id, n.version, t.target_type, t.target_id))
+            is_conf = ack is not None
+            base_time = max(since, t.assigned_at) if (since and t.assigned_at) else (since or t.assigned_at)
+            is_late = (not is_conf) and (base_time is not None) and ((now - base_time) >= due_td)
+            is_mine = (t.target_type, t.target_id) in my_scope
+            if is_conf:
+                confirmed_cnt += 1
+                if is_mine:
+                    my_confirmed_by.append(ack.actor_name or ack.username)
+            else:
+                if is_late:
+                    overdue_cnt += 1
+                if is_mine:
+                    my_pending.append((t.target_type, t.target_id))
+            details.append({
+                "target_type": t.target_type,
+                "target_id": t.target_id,
+                "target_label": TARGET_LABELS.get(t.target_type, t.target_type),
+                "target_name": names.get((t.target_type, t.target_id), "(محذوف)"),
+                "confirmed": is_conf,
+                "confirmed_by": (ack.actor_name or ack.username) if ack else "",
+                "confirmed_username": ack.username if ack else "",
+                "confirmed_at": ack.at if ack else None,
+                "overdue": is_late,
+                "mine": is_mine,
+            })
+
+        total_t = len(details)
+        all_conf = total_t > 0 and confirmed_cnt == total_t
+        status_key = "confirmed" if all_conf else ("overdue" if overdue_cnt > 0 else "pending")
+        out.append({
+            "id": n.id,
+            "kind": n.kind,
+            "kind_label": KINDS[n.kind]["one"],
+            "record_id": n.record_id,
+            "record_number": rec.number,
+            "record_type": rec.type,
+            "record_title": rec.title,
+            "record_date": rec.date,
+            "text": n.text,
+            "version": n.version,
+            "is_edited": bool(n.is_edited),
+            "created_by": n.created_by,
+            "created_at": n.created_at,
+            "updated_by": n.updated_by,
+            "updated_at": n.updated_at,
+            "targets": details,
+            "total_targets": total_t,
+            "confirmed_count": confirmed_cnt,
+            "pending_count": total_t - confirmed_cnt,
+            "overdue_count": overdue_cnt,
+            "all_confirmed": all_conf,
+            "is_overdue": overdue_cnt > 0,
+            "status": status_key,
+            "can_ack": bool(my_pending) and not viewing_other,
+            "my_pending_targets": my_pending,
+            "my_confirmed_by": list(dict.fromkeys(my_confirmed_by)),
+        })
+    return out
+
+
+def visible_notes_for_record(kind: str, record_id: int, honor_view_as: bool = False) -> list[dict]:
+    """ملاحظات سجل محدد الموجهة للحساب الحالي فقط (أو كل ملاحظات السجل في وضع «عرض جميع البيانات»)."""
+    me = require("view")
+    if kind not in KINDS:
+        return []
+    with Session() as s:
+        notes = list(s.scalars(select(DistNote).where(
+            DistNote.kind == kind, DistNote.record_id == record_id, DistNote.is_deleted.is_(False)
+        ).order_by(DistNote.id)).all())
+        return _build_note_views(s, notes, me, honor_view_as=honor_view_as)
+
+
+def acknowledge_note(note_id: int) -> dict:
+    """تأكيد الاطلاع والفهم على ملاحظة توزيع إلكتروني (للنسخة الحالية).
+    تأكيد حساب واحد تابع للفرع أو القسم أو العمل الإضافي يكفي لتأكيد المجموعة كلها مع حفظ الحساب الفعلي المؤكِّد فقط."""
+    from . import viewscope
+    from .database import AuditLog, User
+    import json
+
+    me = require("view")
+    now = clock.now()
+    with Session() as s, s.begin():
+        user = s.get(User, me.id)
+        if user is None or not user.is_active:
+            raise security.PermissionDenied("الحساب غير مفعّل.")
+        if viewscope.view_as_info() is not None:
+            raise AppError("وضع «عرض حساب شخص» للمشاهدة فقط — لا يمكن تأكيد الاطلاع نيابةً عن حساب آخر.")
+        note = s.get(DistNote, note_id)
+        if note is None or note.is_deleted:
+            raise AppError("الملاحظة غير موجودة.")
+        my_scope = viewscope.account_scope(s, user)
+        if not my_scope:
+            raise AppError("حسابك غير مرتبط بشخص أو فرع لتأكيد الاطلاع.")
+        targets = [
+            t for t in s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id == note_id)).all()
+            if (t.target_type, t.target_id) in my_scope
+        ]
+        if not targets:
+            raise AppError("هذه الملاحظة غير موجّهة لحسابك.")
+        existing = {
+            (a.target_type, a.target_id)
+            for a in s.scalars(select(DistNoteAck).where(
+                DistNoteAck.note_id == note_id, DistNoteAck.note_version == note.version
+            )).all()
+        }
+        actor_name = _actor_display_name(s, user)
+        confirmed = 0
+        for t in targets:
+            if (t.target_type, t.target_id) in existing:
+                continue
+            s.add(DistNoteAck(
+                note_id=note.id,
+                note_version=note.version,
+                target_type=t.target_type,
+                target_id=t.target_id,
+                user_id=user.id,
+                username=user.username,
+                actor_name=actor_name,
+                person_id=user.person_id,
+                branch_id=user.branch_id,
+                at=now,
+            ))
+            confirmed += 1
+        if confirmed == 0:
+            return {"confirmed": 0, "already": True, "actor": actor_name}
+        s.add(AuditLog(
+            timestamp=now, user_id=user.id, username=user.username,
+            action="dist_note_ack", entity=note.kind, entity_id=note.record_id,
+            details=json.dumps({
+                "رقم الملاحظة": note.id, "النسخة": note.version,
+                "الأهداف المؤكَّدة": confirmed, "المؤكِّد": actor_name,
+            }, ensure_ascii=False),
+        ))
+        return {"confirmed": confirmed, "already": False, "actor": actor_name}
+
+
+def followup_notes(status: str = "all", now=None, honor_view_as: bool = False) -> dict:
+    """متابعة ملاحظات التوزيع الإلكتروني لمركز المتابعة (تحتاج تأكيد / متأخرة / مؤكدة / الكل) مع العدّادات."""
+    me = require("view")
+    with Session() as s:
+        notes = list(s.scalars(select(DistNote).where(DistNote.is_deleted.is_(False)).order_by(DistNote.id.desc())).all())
+        all_views = _build_note_views(s, notes, me, honor_view_as=honor_view_as, now=now)
+    counts = {
+        "all": len(all_views),
+        "pending": sum(1 for v in all_views if not v["all_confirmed"]),
+        "overdue": sum(1 for v in all_views if v["is_overdue"]),
+        "confirmed": sum(1 for v in all_views if v["all_confirmed"]),
+    }
+    if status == "pending":
+        rows = [v for v in all_views if not v["all_confirmed"]]
+    elif status == "overdue":
+        rows = [v for v in all_views if v["is_overdue"]]
+    elif status == "confirmed":
+        rows = [v for v in all_views if v["all_confirmed"]]
+    else:
+        rows = all_views
+    # الأخطر أولًا: المتأخرة، ثم بانتظار التأكيد، ثم المؤكَّدة
+    rows.sort(key=lambda v: (0 if v["is_overdue"] else (1 if not v["all_confirmed"] else 2), -(v["id"])))
+    return {"rows": rows, "counts": counts}
+

@@ -128,6 +128,13 @@ class DistributionGroupCard(QFrame):
         if delay:
             late = QLabel(delay); late.setStyleSheet(f"color: {LATE_RED}; font-weight: bold; background: transparent;")
             top.addWidget(late)
+        from . import dist_notes as dn
+        rec_notes = dn.visible_notes_for_record(group["kind"], group["record_id"], honor_view_as=True)
+        pending_notes = sum(1 for n in rec_notes if not n["all_confirmed"])
+        if rec_notes:
+            n_col = "#b45309" if pending_notes else status_style.GREEN
+            n_bg = "#fef3c7" if pending_notes else "#dcfce7"
+            top.addWidget(pill(f"📝 {len(rec_notes)} ملاحظة" + (f" ({pending_notes} بانتظار التأكيد)" if pending_notes else " ✔"), n_bg, n_col))
         top.addWidget(self.toggle)
         parts = [(f"أكّدوا الاطلاع: {st['confirmed']} / {st['total']}", status_style.GREEN if st["confirmed"] else status_style.GRAY)]
         for text, value in ((f"فتحوا ولم يؤكدوا: {st['opened']}", st["opened"]), (f"لم يفتحوا المرفق: {st['new']}", st["new"])):
@@ -138,8 +145,10 @@ class DistributionGroupCard(QFrame):
         parts.append((f"نسبة الإنجاز: {st['rate']}٪", status_style.GRAY))
         stats = QLabel("  |  ".join(f'<span style="color:{col}; font-weight:bold;">{text}</span>' for text, col in parts))
         stats.setTextFormat(Qt.TextFormat.RichText); stats.setStyleSheet("background: transparent; font-size: 13px;")
-        lay = QVBoxLayout(self); lay.setContentsMargins(12, 6, 12, 6); lay.setSpacing(3)
+        lay = QVBoxLayout(self); lay.setContentsMargins(12, 6, 12, 6); lay.setSpacing(4)
         lay.addWidget(self.head)                             # كارت مختصر: سطر واحد (الأرقام التفصيلية داخل «المستلمون»)
+        if rec_notes:
+            lay.addWidget(self._build_notes_box(rec_notes))
         self.body = QWidget(); self.body.setVisible(False)
         self.body_lay = QVBoxLayout(self.body); self.body_lay.setContentsMargins(0, 4, 0, 0)
         self.body_lay.addWidget(stats)
@@ -151,6 +160,43 @@ class DistributionGroupCard(QFrame):
         lay.addWidget(self.body)
         if expanded:
             self.toggle.setChecked(True)
+
+    def _build_notes_box(self, rec_notes: list[dict]) -> QFrame:
+        box = QFrame()
+        box.setStyleSheet("QFrame { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; }")
+        bl = QVBoxLayout(box); bl.setContentsMargins(10, 6, 10, 6); bl.setSpacing(6)
+        hdr = QLabel("📝  ملاحظات التوزيع الإلكتروني:"); hdr.setStyleSheet("color: #92400e; font-weight: bold; background: transparent; border: none;")
+        bl.addWidget(hdr)
+        for n in rec_notes:
+            row = QHBoxLayout(); row.setSpacing(8)
+            edited_tag = ' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">معدّلة</span>' if n.get("is_edited") else ""
+            if n["all_confirmed"]:
+                actors = "، ".join(dict.fromkeys(t["confirmed_by"] for t in n["targets"] if t["confirmed_by"]))
+                st_html = f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ تم تأكيد الاطلاع والفهم ({n["confirmed_count"]}/{n["total_targets"]})' + (f' — {actors}' if actors else '') + '</span>'
+            elif n["is_overdue"]:
+                st_html = f'<span style="color:{LATE_RED};font-weight:bold;">⚠ متأخرة ({n["confirmed_count"]}/{n["total_targets"]})</span>'
+            else:
+                st_html = f'<span style="color:#b45309;font-weight:bold;">⏳ بانتظار تأكيد الاطلاع والفهم ({n["confirmed_count"]}/{n["total_targets"]})</span>'
+            txt_lbl = QLabel(f"<b>•</b> {n['text']}{edited_tag}<br>{st_html}")
+            txt_lbl.setWordWrap(True); txt_lbl.setTextFormat(Qt.TextFormat.RichText)
+            txt_lbl.setStyleSheet("background: transparent; border: none; color: #1e293b; font-size: 13px;")
+            row.addWidget(txt_lbl, 1)
+            if n.get("can_ack"):
+                btn_ack = make_button("✔  تأكيد الاطلاع والفهم", lambda _c=False, nid=n["id"]: self._ack_note(nid), "success")
+                row.addWidget(btn_ack, 0, Qt.AlignmentFlag.AlignTop)
+            bl.addLayout(row)
+        return box
+
+    @safe
+    def _ack_note(self, note_id: int) -> None:
+        from . import dist_notes as dn
+        from .ui import toast
+        res = dn.acknowledge_note(note_id)
+        if res.get("already"):
+            toast(self.window(), "تم تأكيد الاطلاع والفهم على هذه الملاحظة مسبقًا", "info")
+        else:
+            toast(self.window(), f"تم تأكيد الاطلاع والفهم على الملاحظة ({res.get('actor', '')})")
+        QTimer.singleShot(0, self.on_change)
 
     @safe
     def open_from_card(self) -> None:
@@ -509,3 +555,114 @@ class ElectronicDistributionsPage(QWidget):
     def export(self) -> None:
         status = self.bar.value()
         info(self, f"تم التصدير بنجاح\n{distribution.export_follow_up(status if status in dist_rules.FOLLOW_STATUSES else 'all', honor_view_as=True)}")
+
+
+class DistNotesFollowupPanel(QWidget):
+    """تبويب «📝 ملاحظات التوزيع» داخل مركز المتابعة: يعرض الملاحظات (تحتاج تأكيد / متأخرة / مؤكدة / الكل)
+    مع اسم المكاتبة أو الإشارة المرتبطة وحالة كل مستلم وأزرار فتح أصل السجل وتأكيد الاطلاع والفهم."""
+    changed = Signal()
+
+    def __init__(self, on_change=None):
+        super().__init__()
+        self.setObjectName("page")
+        self._on_change = on_change or (lambda: None)
+        self.bar = SegmentBar([
+            ("pending", "⏳  تحتاج تأكيد"),
+            ("overdue", "⚠  متأخرة"),
+            ("confirmed", "✔  تم التأكيد"),
+            ("all", "📚  الكل"),
+        ], "pending")
+        self.bar.changed.connect(lambda _k: self.refresh())
+        self.summary = QLabel(); self.summary.setObjectName("sectionTitle")
+        self.body = QVBoxLayout(); self.body.setSpacing(8)
+        inner = QWidget(); inner.setObjectName("page"); inner.setLayout(self.body)
+        self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setWidget(inner)
+        lay = QVBoxLayout(self); lay.setContentsMargins(0, 4, 0, 0); lay.setSpacing(8)
+        lay.addWidget(self.bar); lay.addWidget(self.summary); lay.addWidget(self.scroll, 1)
+
+    @safe
+    def refresh(self) -> None:
+        import html
+        from . import dist_notes as dn
+        from .ui import open_record_attachments, toast
+
+        while self.body.count():
+            w = self.body.takeAt(0).widget()
+            if w:
+                w.hide(); w.setParent(None); w.deleteLater()
+
+        data = dn.followup_notes(status=self.bar.value(), honor_view_as=True)
+        counts = data["counts"]
+        rows = data["rows"]
+        self.bar.set_counts(counts)
+        self.summary.setText(
+            f"ملاحظات التوزيع الإلكتروني — بانتظار التأكيد: {counts['pending']}  |  متأخرة: {counts['overdue']}  |  تم التأكيد: {counts['confirmed']}"
+        )
+        if not rows:
+            empty = QLabel("لا توجد ملاحظات توزيع إلكتروني في هذا التبويب.")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet("font-size: 16px; color: #64748b; padding: 48px;")
+            self.body.addWidget(empty); self.body.addStretch(1)
+            return
+
+        for n in rows:
+            card = QFrame()
+            border_col = status_style.GREEN if n["all_confirmed"] else (LATE_RED if n["is_overdue"] else "#d97706")
+            style_pcard(card, border_col)
+            cl = QVBoxLayout(card); cl.setContentsMargins(12, 8, 12, 8); cl.setSpacing(6)
+
+            # السطر الأول: نوع ورقم وعنوان المكاتبة/الإشارة + حالة الملاحظة + أزرار
+            top = QHBoxLayout(); top.setSpacing(8)
+            klbl, kcol, kbg = KIND_STYLE[n["kind"]]
+            top.addWidget(pill(f"{klbl} {n['record_type']}", kbg, kcol))
+            rec_lbl = QLabel(f"<b>{html.escape(str(n['record_number']))}</b> — {html.escape(str(n['record_title']))}")
+            rec_lbl.setWordWrap(True); rec_lbl.setStyleSheet("background: transparent; font-size: 14px;")
+            top.addWidget(rec_lbl, 1)
+            if n.get("is_edited"):
+                top.addWidget(pill("✎ معدّلة", "#fef08a", "#854d0e"))
+            st_txt = (f"✔ مؤكدة ({n['confirmed_count']}/{n['total_targets']})" if n["all_confirmed"]
+                      else (f"⚠ متأخرة ({n['confirmed_count']}/{n['total_targets']})" if n["is_overdue"]
+                            else f"⏳ تحتاج تأكيد ({n['confirmed_count']}/{n['total_targets']})"))
+            top.addWidget(pill(st_txt, border_col))
+            cl.addLayout(top)
+
+            # نص الملاحظة
+            note_box = QLabel(f"📝  {html.escape(n['text'])}")
+            note_box.setWordWrap(True)
+            note_box.setStyleSheet("background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; padding: 7px 10px; font-size: 13.5px; color: #0f172a;")
+            cl.addWidget(note_box)
+
+            # المستلمون وحالة التأكيد الفعلي
+            t_parts = []
+            for t in n["targets"]:
+                if t["confirmed"]:
+                    who = f" (أكّد: {html.escape(t['confirmed_by'])} — {fmt_dt(t['confirmed_at'])})" if t["confirmed_by"] else ""
+                    t_parts.append(f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ {html.escape(t["target_label"])}: {html.escape(t["target_name"])}{who}</span>')
+                else:
+                    col = LATE_RED if t["overdue"] else "#b45309"
+                    ic = "⚠" if t["overdue"] else "⏳"
+                    t_parts.append(f'<span style="color:{col};font-weight:bold;">{ic} {html.escape(t["target_label"])}: {html.escape(t["target_name"])}</span>')
+            tlbl = QLabel("المستلمون:  " + "  |  ".join(t_parts))
+            tlbl.setWordWrap(True); tlbl.setTextFormat(Qt.TextFormat.RichText)
+            tlbl.setStyleSheet("background: transparent; font-size: 12.5px;")
+            cl.addWidget(tlbl)
+
+            # أزرار الإجراء: فتح أصل المكاتبة/الإشارة + تأكيد الاطلاع والفهم
+            btns = QHBoxLayout(); btns.setSpacing(8)
+            btn_open = make_button(f"📎  فتح أصل ال{klbl}", lambda _c=False, k=n["kind"], rid=n["record_id"]: open_record_attachments(self.window(), rid, k), "gray")
+            btns.addWidget(btn_open)
+            if n.get("can_ack"):
+                def _do_ack(_c=False, nid=n["id"]):
+                    res = dn.acknowledge_note(nid)
+                    toast(self.window(), f"تم تأكيد الاطلاع والفهم على الملاحظة ({res.get('actor', '')})")
+                    self.refresh()
+                    self._on_change()
+                    self.changed.emit()
+                btns.addWidget(make_button("✔  تأكيد الاطلاع والفهم", _do_ack, "success"))
+            btns.addStretch(1)
+            cl.addLayout(btns)
+            self.body.addWidget(card)
+        self.body.addStretch(1)
+
