@@ -19,12 +19,13 @@ GROUPS = (
 
 # ألوان متناسقة ومميزة لكل نوع متأخر (نص + خلفية فاتحة + إطار للجدول والـ PDF)
 TYPE_META = {
-    "reply":   {"label": "ردود",    "short": "رد",     "icon": "↩", "fg": "#c2410c", "bg": "#fff7ed", "border": "#fdba74", "accent": "#ea580c"},
-    "present": {"label": "عرض",     "short": "عرض",    "icon": "👁", "fg": "#5b21b6", "bg": "#f5f3ff", "border": "#c4b5fd", "accent": "#7c3aed"},
-    "dist":    {"label": "توزيعات", "short": "توزيعة", "icon": "📬", "fg": "#0369a1", "bg": "#f0f9ff", "border": "#7dd3fc", "accent": "#0284c7"},
-    "visit":   {"label": "زيارات",  "short": "زيارة",  "icon": "🏢", "fg": "#0f766e", "bg": "#f0fdfa", "border": "#5eead4", "accent": "#0d9488"},
+    "reply":   {"label": "ردود",            "short": "رد",     "icon": "↩", "fg": "#c2410c", "bg": "#fff7ed", "border": "#fdba74", "accent": "#ea580c"},
+    "present": {"label": "عرض",             "short": "عرض",    "icon": "👁", "fg": "#5b21b6", "bg": "#f5f3ff", "border": "#c4b5fd", "accent": "#7c3aed"},
+    "dist":    {"label": "توزيعات",         "short": "توزيعة", "icon": "📬", "fg": "#0369a1", "bg": "#f0f9ff", "border": "#7dd3fc", "accent": "#0284c7"},
+    "note":    {"label": "ملاحظات التوزيع", "short": "ملاحظة", "icon": "📝", "fg": "#b45309", "bg": "#fffbeb", "border": "#fcd34d", "accent": "#d97706"},
+    "visit":   {"label": "زيارات",          "short": "زيارة",  "icon": "🏢", "fg": "#0f766e", "bg": "#f0fdfa", "border": "#5eead4", "accent": "#0d9488"},
 }
-ALL_TYPES = ("reply", "present", "dist", "visit")
+ALL_TYPES = ("reply", "present", "dist", "note", "visit")
 
 KIND_LABELS = {"correspondence": "مكاتبة", "signal": "إشارة", "visit": "زيارة"}
 
@@ -49,7 +50,7 @@ def collect(scoped: bool = False) -> dict:
             tmap[o.id] = {
                 "id": o.id, "name": getattr(o, "label", o.name), "extra": extra,
                 "active": bool(getattr(o, "is_active", True)),
-                "reply": 0, "present": 0, "dist": 0, "visit": 0, "total": 0,
+                "reply": 0, "present": 0, "dist": 0, "note": 0, "visit": 0, "total": 0,
                 "items": [], "_seen": set(),
             }
         tables[gtype] = tmap
@@ -112,6 +113,34 @@ def collect(scoped: bool = False) -> dict:
             "state_label": r.get("reason") or r.get("state_label") or "لم يؤكّد الاطلاع",
         })
 
+    # 2.5) ملاحظات التوزيع الإلكتروني غير المؤكّدة
+    from . import dist_notes as dn
+    notes_pending = dn.followup_notes(status="pending", now=now, honor_view_as=scoped)["rows"] if scoped else _all_pending_notes(now)
+    note_pending_targets = 0
+    for n in notes_pending:
+        since = n.get("updated_at") if (n.get("version", 1) > 1 and n.get("updated_at")) else n.get("created_at")
+        wt = (now - since) if since else None
+        age_sec = max(wt.total_seconds(), 0.0) if wt else 0.0
+        for t in n.get("targets", []):
+            if t.get("confirmed"):
+                continue
+            tt, tid = t.get("target_type"), t.get("target_id")
+            if tt not in tables or not tid:
+                continue
+            note_pending_targets += 1
+            _add(tt, tid, "note", ("dist_note", n["id"]), {
+                "type": "note",
+                "type_label": TYPE_META["note"]["label"],
+                "kind": n["kind"],
+                "kind_label": KIND_LABELS.get(n["kind"], n.get("kind_label", "")),
+                "record_id": n["record_id"],
+                "number": str(n.get("record_number") or ""),
+                "title": f"{n.get('record_title') or ''} — 📝 {n.get('text') or ''}",
+                "wait_text": workflow.fmt_duration(wt) if wt else "لحظات",
+                "age_sec": age_sec,
+                "state_label": "ملاحظة متأخرة (لم يُؤكَّد الفهم)" if t.get("overdue") else "ملاحظة بانتظار تأكيد الاطلاع والفهم",
+            })
+
     # 3) الزيارات التي تحتاج تقرير نجاح / متابعة
     all_visits = vs.list_visits()
     if scoped:
@@ -149,7 +178,7 @@ def collect(scoped: bool = False) -> dict:
 
     # تجهيز الجداول الأربعة النهائية بنفس ترتيب إدارة القوائم
     sections: dict[str, list[dict]] = {}
-    totals = {"reply": 0, "present": 0, "dist": 0, "visit": 0, "total": 0}
+    totals = {"reply": 0, "present": 0, "dist": 0, "note": 0, "visit": 0, "total": 0}
     for gtype, _title, _one in GROUPS:
         rows = []
         for oid in ordered_ids[gtype]:
@@ -165,8 +194,9 @@ def collect(scoped: bool = False) -> dict:
     totals["reply"] = sum(1 for it in open_items if (it.get("purpose") == "response" or it.get("category") == "الرد" or str(it.get("category", "")).startswith("رد من")))
     totals["present"] = len(open_items) - totals["reply"]
     totals["dist"] = len(dist_pending)
+    totals["note"] = note_pending_targets
     totals["visit"] = sum(1 for v in all_visits if vs.needs_followup(v))
-    totals["total"] = totals["reply"] + totals["present"] + totals["dist"] + totals["visit"]
+    totals["total"] = totals["reply"] + totals["present"] + totals["dist"] + totals["note"] + totals["visit"]
 
     me = security.current()
     return {
@@ -202,6 +232,23 @@ def _admin_all_pending_dist() -> list[dict]:
             viewscope.get_mode = orig
 
 
+def _all_pending_notes(now=None) -> list[dict]:
+    """كل ملاحظات التوزيع الإلكتروني غير المؤكدة على مستوى المركب للتقرير الصباحي."""
+    from . import dist_notes as dn, viewscope
+    me = security.current()
+    if me is None:
+        return []
+    if viewscope.get_mode() == viewscope.ALL or me.role != "admin":
+        return dn.followup_notes(status="pending", now=now, honor_view_as=False)["rows"]
+    with viewscope.request_view_as(None):
+        orig = viewscope.visible_scope
+        viewscope.visible_scope = lambda *_a, **_k: None
+        try:
+            return dn.followup_notes(status="pending", now=now, honor_view_as=False)["rows"]
+        finally:
+            viewscope.visible_scope = orig
+
+
 def export_excel(data: dict, only_with_delays: bool = True) -> Path:
     """تصدير التقرير الصباحي إلى Excel (ملخص المركب + 4 أوراق: الأفرع، الأقسام، الضباط، الأعمال الإضافية)."""
     security.require("view")
@@ -213,6 +260,7 @@ def export_excel(data: dict, only_with_delays: bool = True) -> Path:
         {"البيان": "↩ ردود مفتوحة", "القيمة": t["reply"]},
         {"البيان": "👁 حالات عرض مفتوحة", "القيمة": t["present"]},
         {"البيان": "📬 توزيعات إلكترونية لم يُؤكَّد اطلاعها", "القيمة": t["dist"]},
+        {"البيان": "📝 ملاحظات توزيع لم يُؤكَّد فهمها", "القيمة": t.get("note", 0)},
         {"البيان": "🏢 زيارات تحتاج تقرير/متابعة", "القيمة": t["visit"]},
     ])
     sheets = {"ملخص المركب": summary}
@@ -230,12 +278,13 @@ def export_excel(data: dict, only_with_delays: bool = True) -> Path:
                 "↩ ردود": r["reply"],
                 "👁 عرض": r["present"],
                 "📬 توزيعات": r["dist"],
+                "📝 ملاحظات": r.get("note", 0),
                 "🏢 زيارات": r["visit"],
             }
             if gtype in ("department", "person"):
                 row_d["الفرع"] = r["extra"] or "—"
             recs.append(row_d)
-        cols = ["#", one] + (["الفرع"] if gtype in ("department", "person") else []) + ["الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"]
+        cols = ["#", one] + (["الفرع"] if gtype in ("department", "person") else []) + ["الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "📝 ملاحظات", "🏢 زيارات"]
         sheets[sheet_names[gtype]] = pd.DataFrame(recs, columns=cols) if recs else pd.DataFrame(columns=cols)
     path = reports._unique_path("التقرير_الصباحي_موقف_المركب")
     reports._write(path, sheets)

@@ -595,9 +595,37 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
                     "target_name": names[tt].get(tid, "(محذوف)")})
         by_record[(kind, rid)].append(row)
     groups = []
+    rec_counts = {k: 0 for k in dist_rules.PAGE_STATUSES}
     for (kind, rid), items in by_record.items():
-        shown = dist_rules.sort_rows([r for r in items if r["state"] != dist_rules.CANCELLED and dist_rules.page_matches(status, r)])
-        shown += [r for r in items if r["state"] == dist_rules.CANCELLED and dist_rules.page_matches(status, r)]
+        active_items = [r for r in items if r["state"] != dist_rules.CANCELLED]
+        cancelled_items = [r for r in items if r["state"] == dist_rules.CANCELLED]
+        has_pending = any(r["state"] in (dist_rules.NEW, dist_rules.OPENED) for r in active_items)
+        all_confirmed = bool(active_items) and not has_pending and all(r["state"] == dist_rules.CONFIRMED for r in active_items)
+        has_active = bool(active_items)
+        has_late = any(r["late"] for r in active_items)
+        has_new = any(r["state"] == dist_rules.NEW for r in active_items)
+        has_opened = any(r["state"] == dist_rules.OPENED for r in active_items)
+        has_cancelled = bool(cancelled_items)
+
+        # عدّادات متسقة على مستوى السجل: السجل لا يدخل «تم الاطلاع» إلا بعد تأكيد جميع مستلميه النشطين
+        rec_match = {
+            "active": has_active,
+            "pending": has_pending,
+            "confirmed": all_confirmed,
+            "late": has_late,
+            "new": has_new,
+            "opened": has_opened,
+            "cancelled": has_cancelled,
+            "all": bool(items),
+        }
+        for k in rec_counts:
+            if rec_match.get(k, False):
+                rec_counts[k] += 1
+
+        if not rec_match.get(status, bool(items)):
+            continue
+        # عند فتح «المستلمون» يظهر كل مستلمي السجل (من اطّلع ومن لم يطّلع بعد) لتكون الصورة كاملة
+        shown = dist_rules.sort_rows(active_items) + cancelled_items
         if not shown:
             continue
         r = records[(kind, rid)]
@@ -607,8 +635,7 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
     # الأحدث توزيعًا أولًا (ثم الأحدث رقمًا في السجل) — لا يظهر الأقدم فوق الأحدث
     groups.sort(key=lambda g: (-(g["latest"].timestamp() if g["latest"] else 0), -g["record_id"]))
     all_rows = [row for items in by_record.values() for row in items]
-    counts = {k: sum(1 for r in all_rows if dist_rules.page_matches(k, r)) for k in dist_rules.PAGE_STATUSES}
-    return {"groups": groups, "summary": {**dist_rules.group_stats(all_rows), "records": len(by_record), "due_days": days}, "counts": counts,
+    return {"groups": groups, "summary": {**dist_rules.group_stats(all_rows), "records": len(by_record), "due_days": days}, "counts": rec_counts,
             "view_as": viewing_as}
 
 

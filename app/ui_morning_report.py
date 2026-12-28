@@ -389,12 +389,12 @@ class MorningReportView(QWidget):
         self._table_ctrls: dict[str, object] = {}
         for gtype, _gtitle, one_label in mr.GROUPS:
             has_branch = gtype in ("department", "person")
-            headers = (["#", one_label, "الفرع", "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"]
+            headers = (["#", one_label, "الفرع", "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "📝 ملاحظات", "🏢 زيارات"]
                        if has_branch else
-                       ["#", one_label, "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "🏢 زيارات"])
-            widths = ({0: 46, 1: 230, 2: 155, 3: 88, 4: 84, 5: 84, 6: 94, 7: 84}
+                       ["#", one_label, "الإجمالي", "↩ ردود", "👁 عرض", "📬 توزيعات", "📝 ملاحظات", "🏢 زيارات"])
+            widths = ({0: 46, 1: 215, 2: 145, 3: 82, 4: 78, 5: 78, 6: 88, 7: 88, 8: 78}
                       if has_branch else
-                      {0: 46, 1: 310, 2: 96, 3: 92, 4: 92, 5: 102, 6: 92})
+                      {0: 46, 1: 280, 2: 90, 3: 84, 4: 84, 5: 94, 6: 94, 7: 84})
             tbl = QTableWidget(0, len(headers))
             tbl.setHorizontalHeaderLabels(headers)
             tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -405,7 +405,7 @@ class MorningReportView(QWidget):
             tbl.setStyleSheet(table_qss)
             tbl.itemSelectionChanged.connect(self._render_details)
             ctrl = ui_table.configure_table(
-                tbl, f"morning_main_{gtype}_v4", widths,
+                tbl, f"morning_main_{gtype}_v5", widths,
                 sortable=True, default_sort=None, stretch_last=False, min_width=40, fit_width=True,
             )
             self._tables[gtype] = tbl
@@ -576,6 +576,8 @@ class MorningReportView(QWidget):
                      "#5b21b6" if r["present"] else "#cbd5e1", "#ede9fe" if r["present"] else row_bg, bool(r["present"])),
                     (str(r["dist"]) if r["dist"] else "—", ui_table.sort_key_num(r["dist"]), center,
                      "#0369a1" if r["dist"] else "#cbd5e1", "#e0f2fe" if r["dist"] else row_bg, bool(r["dist"])),
+                    (str(r.get("note", 0)) if r.get("note") else "—", ui_table.sort_key_num(r.get("note", 0)), center,
+                     "#b45309" if r.get("note") else "#cbd5e1", "#fef3c7" if r.get("note") else row_bg, bool(r.get("note"))),
                     (str(r["visit"]) if r["visit"] else "—", ui_table.sort_key_num(r["visit"]), center,
                      "#0f766e" if r["visit"] else "#cbd5e1", "#ccfbf1" if r["visit"] else row_bg, bool(r["visit"])),
                 ])
@@ -608,7 +610,7 @@ class MorningReportView(QWidget):
         self._detail_items = items
         self.detail_title.setText(
             f"📌  تفاصيل متأخرات «{row['name']}» ({len(items)} بند)"
-            + (f"  —  ↩ ردود: {row['reply']}  |  👁 عرض: {row['present']}  |  📬 توزيعات: {row['dist']}  |  🏢 زيارات: {row['visit']}" if items else "  —  ✔ لا توجد متأخرات")
+            + (f"  —  ↩ ردود: {row['reply']}  |  👁 عرض: {row['present']}  |  📬 توزيعات: {row['dist']}  |  📝 ملاحظات: {row.get('note', 0)}  |  🏢 زيارات: {row['visit']}" if items else "  —  ✔ لا توجد متأخرات")
         )
         bold = QFont(); bold.setBold(True)
         with self._detail_ctrl.populating():
