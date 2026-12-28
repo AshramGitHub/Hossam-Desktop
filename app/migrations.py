@@ -11,7 +11,7 @@ from .security import AppError
 
 log = logging.getLogger(__name__)
 
-LATEST = 30
+LATEST = 31
 
 # رقم النسخة -> أوامر الترحيل (كلها IF NOT EXISTS حتى لا تضر لو تكررت)
 # سجل أحداث التوزيع الإلكتروني للإضافة فقط: يمنع تعديل أي حدث بعد تسجيله (لا تزوير لمن أكد أو متى). يُنشأ هنا وعند إنشاء الجدول لأول مرة.
@@ -445,6 +445,61 @@ STEPS: dict[int, list[str]] = {
     30: [
         # الترتيب اليدوي للجهات (مثل الأفرع والأعمال الإضافية؛ 0 = أبجدي حتى يحدّد المدير الترتيب).
         "ALTER TABLE entities ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+    ],
+    31: [
+        # نظام ملاحظات التوزيع الإلكتروني المستقلة (ملاحظات + مستلمون + تأكيدات اطلاع وفهم تاريخية + سجل تعديلات).
+        """CREATE TABLE IF NOT EXISTS dist_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind VARCHAR(20) NOT NULL,
+            record_id INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 1,
+            is_edited BOOLEAN NOT NULL DEFAULT 0,
+            created_by VARCHAR(60) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            updated_by VARCHAR(60) NOT NULL DEFAULT '',
+            updated_at DATETIME,
+            is_deleted BOOLEAN NOT NULL DEFAULT 0
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_dist_notes_record ON dist_notes (kind, record_id)",
+        "CREATE INDEX IF NOT EXISTS ix_dist_notes_deleted ON dist_notes (is_deleted)",
+        """CREATE TABLE IF NOT EXISTS dist_note_targets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL REFERENCES dist_notes(id) ON DELETE CASCADE,
+            target_type VARCHAR(12) NOT NULL,
+            target_id INTEGER NOT NULL,
+            assigned_at DATETIME NOT NULL,
+            UNIQUE (note_id, target_type, target_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_dist_note_targets_note ON dist_note_targets (note_id)",
+        "CREATE INDEX IF NOT EXISTS ix_dist_note_targets_target ON dist_note_targets (target_type, target_id)",
+        """CREATE TABLE IF NOT EXISTS dist_note_acks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL REFERENCES dist_notes(id) ON DELETE CASCADE,
+            note_version INTEGER NOT NULL DEFAULT 1,
+            target_type VARCHAR(12) NOT NULL,
+            target_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            username VARCHAR(60) NOT NULL,
+            actor_name VARCHAR(120) NOT NULL DEFAULT '',
+            person_id INTEGER,
+            branch_id INTEGER,
+            at DATETIME NOT NULL,
+            UNIQUE (note_id, note_version, target_type, target_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_dist_note_acks_note_ver ON dist_note_acks (note_id, note_version)",
+        """CREATE TABLE IF NOT EXISTS dist_note_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL REFERENCES dist_notes(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            old_text TEXT NOT NULL DEFAULT '',
+            new_text TEXT NOT NULL DEFAULT '',
+            is_major BOOLEAN NOT NULL DEFAULT 0,
+            edited_by VARCHAR(60) NOT NULL DEFAULT '',
+            edited_at DATETIME NOT NULL,
+            details TEXT NOT NULL DEFAULT ''
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_dist_note_revisions_note ON dist_note_revisions (note_id)",
     ],
 }
 

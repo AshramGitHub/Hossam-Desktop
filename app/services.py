@@ -961,7 +961,8 @@ def _check_not_future(obj, data: dict, spec: dict) -> None:
 def save(data: dict, cid: int | None, new_links: list[dict], removed_ids: list[int],
          kind: str = "correspondence", link_with: list[int] | None = None,
          assign: list[tuple[str, int]] | None = None, targets: dict | None = None,
-         tasks: dict | None = None, expected_updated_at: datetime | None = None) -> int:
+         tasks: dict | None = None, expected_updated_at: datetime | None = None,
+         dist_notes: list[dict] | None = None) -> int:
     """إضافة أو تعديل سجل في معاملة واحدة. حذف المرفق يحذف الرابط فقط. link_with: سجلات يُربط بها عند الحفظ.
     targets: {"branch": [ids], "department": [ids], "person": [ids]} الأفرع والأقسام والضباط المختصون بالسجل.
     tasks: {"present": {...نفس الشكل}, "response": {...}} مهام العرض والرد (None = بدون تغيير)."""
@@ -1075,6 +1076,11 @@ def save(data: dict, cid: int | None, new_links: list[dict], removed_ids: list[i
                     if added or removed:
                         task_notes.append(f"{'العرض' if purpose == 'present' else 'الرد'}: +{added} / -{removed}")
             _sync_response(s, kind, obj)
+        dn_res = {"added": 0, "updated": 0, "removed": 0}
+        if dist_notes is not None:
+            from . import dist_notes as dn_mod
+            cur_u = security.current()
+            dn_res = dn_mod.save_record_notes(s, kind, obj.id, dist_notes, cur_u.username if cur_u else "")
         if cid:
             changes = {FIELD_LABELS[k]: {"من": _name_of(s, k, before[k]), "إلى": _name_of(s, k, v)}
                        for k, v in data.items() if k in FIELD_LABELS and before[k] != v}
@@ -1085,11 +1091,14 @@ def save(data: dict, cid: int | None, new_links: list[dict], removed_ids: list[i
                                         "إلى": workflow.RESPONSE_STATUS.get(obj.response_status, obj.response_status)}
             if task_notes:
                 changes["المهام"] = {"من": "", "إلى": " | ".join(task_notes)}
+            if any(dn_res.values()):
+                changes["ملاحظات التوزيع"] = {"من": "", "إلى": f"+{dn_res['added']} / ✎{dn_res['updated']} / -{dn_res['removed']}"}
             details = {"الرقم": obj.number, "التغييرات": changes,
                        "روابط مضافة": len(prepared), "روابط محذوفة": len(removed_ids)}
         else:
             details = {"النوع": obj.type, "الرقم": obj.number, "العنوان": obj.title, "الروابط": len(prepared),
-                       "مهام عرض": assigned, **({"المهام": " | ".join(task_notes)} if task_notes else {})}
+                       "مهام عرض": assigned, **({"المهام": " | ".join(task_notes)} if task_notes else {}),
+                       **({"ملاحظات توزيع": dn_res["added"]} if dn_res["added"] else {})}
         _audit(s, "update" if cid else "create", kind, obj.id, details)
         logging.getLogger(__name__).info("حفظ %s id=%s", kind, obj.id)
         return obj.id

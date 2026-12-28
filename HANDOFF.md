@@ -30,3 +30,5 @@
 - حماية التفعيل حسب الموقع (app/activation.py + ActivationDialog في ui_admin.py + فحص في main.py): ربط البرنامج ببصمة القرص/السيرفر (Volume Serial Number) وملف data/activation.lic موقّع بـ HMAC-SHA256، مع رقم سري مشفّر بـ PBKDF2-SHA256. اختبار tests/test_activation.py ناجح.
 
 - إصلاح نطاق مهام العرض والرد في مركز المتابعة (reports.follow_up): في وضع «ما يخص حسابي فقط» أو «عرض حساب شخص»، لا تظهر مهمة عرض/رد مسندة لفرع/قسم/ضابط/عمل إضافي إلا لصاحبها فقط (ولا تظهر لبقية المستلمين في التوزيع الإلكتروني).
+
+- المرحلة الثانية (ملاحظات التوزيع الإلكتروني): إضافة جداول dist_notes/dist_note_targets/dist_note_acks/dist_note_revisions وترحيل v31 + خدمة app/dist_notes.py + ربط sv.save() + استبدال خانة الملاحظات في CorrespondenceDialog بمسار «ملاحظات التوزيع الإلكتروني» (إضافة/تعديل/حذف عدة ملاحظات بمستلمين مستقلين وتحديد الكل).

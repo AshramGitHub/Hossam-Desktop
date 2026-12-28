@@ -2215,10 +2215,196 @@ def ResponseDialog(parent, record_id: int, kind: str = "correspondence") -> Pres
     return PresentationDialog(parent, record_id, kind, "response")
 
 
+# ---------------------------------------------------------------- ملاحظات التوزيع الإلكتروني (ملاحظات مستقلة بمستلمين محددين)
+class DistNoteItemDialog(QDialog):
+    """نافذة إضافة أو تعديل ملاحظة توزيع إلكتروني واحدة مع تحديد مستلميها (أفرع / أقسام / ضباط / أعمال إضافية)."""
+
+    def __init__(self, parent, item: dict | None = None, *, default_targets_fn=None):
+        super().__init__(parent)
+        self.setWindowTitle("تعديل ملاحظة التوزيع الإلكتروني" if item else "إضافة ملاحظة توزيع إلكتروني")
+        self.resize(560, 470)
+        self._default_targets_fn = default_targets_fn
+        self.result_item: dict | None = None
+
+        self.txt = QPlainTextEdit()
+        self.txt.setPlaceholderText("اكتب نص الملاحظة الموجهة للمستلمين المحددين...")
+        self.txt.setMinimumHeight(95)
+
+        self.branches = MultiSelect("branch", "مستلمو الملاحظة: الأفرع")
+        self.departments = MultiSelect("department", "مستلمو الملاحظة: الأقسام")
+        self.officers = MultiSelect("person", "مستلمو الملاحظة: الضباط")
+        self.positions = MultiSelect("position", "مستلمو الملاحظة: الأعمال الإضافية")
+
+        if item:
+            self.txt.setPlainText(item.get("text") or "")
+            t = item.get("targets") or {}
+            self.branches.set_value(t.get("branch") or [])
+            self.departments.set_value(t.get("department") or [])
+            self.officers.set_value(t.get("person") or [])
+            self.positions.set_value(t.get("position") or [])
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(page_title(self.windowTitle()))
+        lab_txt = QLabel("نص الملاحظة *"); lab_txt.setObjectName("fieldLabel")
+        layout.addWidget(lab_txt); layout.addWidget(self.txt)
+
+        hdr = QHBoxLayout()
+        lab_t = QLabel("مستلمو هذه الملاحظة (اختر فرعًا أو قسمًا أو ضابطًا أو عملًا إضافيًا — مع «تحديد الكل» داخل كل قائمة):"); lab_t.setObjectName("fieldLabel"); lab_t.setWordWrap(True)
+        hdr.addWidget(lab_t, 1)
+        if default_targets_fn is not None:
+            btn_copy = make_button("📋 نسخ مستلمي التوزيعة", self._copy_record_targets, "gray")
+            btn_copy.setToolTip("نسخ المستلمين المحددين في قسم «التوزيعة» إلى هذه الملاحظة")
+            hdr.addWidget(btn_copy)
+        layout.addLayout(hdr)
+
+        form = QFormLayout(); form.setVerticalSpacing(8)
+        for lbl, w in (("الأفرع", self.branches), ("الأقسام", self.departments),
+                       ("الضباط", self.officers), ("الأعمال الإضافية", self.positions)):
+            l = QLabel(lbl); l.setObjectName("fieldLabel"); form.addRow(l, w)
+        layout.addLayout(form)
+
+        row = QHBoxLayout()
+        row.addWidget(make_button("✔  حفظ الملاحظة", self.accept_note, "success"))
+        row.addWidget(make_button("إلغاء", self.reject, "gray"))
+        row.addStretch()
+        layout.addLayout(row)
+        self.txt.setFocus()
+
+    def _copy_record_targets(self) -> None:
+        if not self._default_targets_fn:
+            return
+        t = self._default_targets_fn() or {}
+        self.branches.set_value(t.get("branch") or [])
+        self.departments.set_value(t.get("department") or [])
+        self.officers.set_value(t.get("person") or [])
+        self.positions.set_value(t.get("position") or [])
+
+    def accept_note(self) -> None:
+        text = self.txt.toPlainText().strip()
+        if not text:
+            info(self, "اكتب نص الملاحظة أولًا.")
+            return
+        targets = {
+            "branch": self.branches.value(),
+            "department": self.departments.value(),
+            "person": self.officers.value(),
+            "position": self.positions.value(),
+        }
+        if not any(targets.values()):
+            info(self, "اختر مستلمًا واحدًا على الأقل لهذه الملاحظة (فرع أو قسم أو ضابط أو عمل إضافي).")
+            return
+        self.result_item = {"text": text, "targets": targets}
+        self.accept()
+
+
+class DistNotesEditorWidget(QFrame):
+    """مسار «ملاحظات التوزيع الإلكتروني» داخل شاشة إضافة/تعديل المكاتبة أو الإشارة:
+    يتيح إضافة عدة ملاحظات وتحديد مستلمي كل ملاحظة وتعديلها أو حذفها قبل الحفظ."""
+
+    def __init__(self, parent=None, *, default_targets_fn=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        self._default_targets_fn = default_targets_fn
+        self._items: list[dict] = []
+        self._readonly = False
+
+        lay = QVBoxLayout(self); lay.setContentsMargins(14, 10, 14, 10); lay.setSpacing(8)
+        top = QHBoxLayout()
+        self._title = QLabel("📝  ملاحظات التوزيع الإلكتروني (0)"); self._title.setObjectName("sectionTitle")
+        self.btn_add = make_button("➕  إضافة ملاحظة", self.add_note, "primary")
+        self.btn_edit = make_button("✏️  تعديل", self.edit_selected, "gray")
+        self.btn_del = make_button("🗑  حذف", self.remove_selected, "danger")
+        top.addWidget(self._title, 1)
+        top.addWidget(self.btn_add); top.addWidget(self.btn_edit); top.addWidget(self.btn_del)
+        lay.addLayout(top)
+
+        hint = QLabel("أضف ملاحظة أو أكثر وحدّد مستلمي كل ملاحظة بشكل مستقل؛ تصل الملاحظة للمستلمين المحددين فقط داخل التوزيع الإلكتروني.")
+        hint.setWordWrap(True); hint.setObjectName("pageSub")
+        lay.addWidget(hint)
+
+        self.list = QListWidget()
+        self.list.setMinimumHeight(86); self.list.setMaximumHeight(170)
+        self.list.setWordWrap(True)
+        self.list.itemDoubleClicked.connect(lambda _i: self.edit_selected())
+        lay.addWidget(self.list)
+        self._render()
+
+    def set_items(self, items: list[dict]) -> None:
+        self._items = [dict(x) for x in (items or [])]
+        self._render()
+
+    def payload(self) -> list[dict]:
+        return [{"id": x.get("id"), "text": x["text"], "targets": x["targets"]} for x in self._items]
+
+    def setEnabled(self, enabled: bool) -> None:
+        self._readonly = not enabled
+        for b in (self.btn_add, self.btn_edit, self.btn_del):
+            b.setEnabled(enabled)
+        super().setEnabled(True)   # تبقى القائمة قابلة للتمرير والقراءة في وضع العرض فقط
+
+    def _render(self) -> None:
+        from . import dist_notes as dn
+        self.list.clear()
+        self._title.setText(f"📝  ملاحظات التوزيع الإلكتروني ({len(self._items)})")
+        if not self._items:
+            it = QListWidgetItem("لا توجد ملاحظات توزيع إلكتروني مضافة بعد — اضغط «➕ إضافة ملاحظة» لإضافة ملاحظة لمستلمين محددين.")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            it.setForeground(QColor("#64748b"))
+            self.list.addItem(it)
+            return
+        for idx, x in enumerate(self._items, 1):
+            summary = x.get("targets_summary") or dn.format_targets_summary(x.get("targets") or {})
+            x["targets_summary"] = summary
+            badge = " [معدّلة]" if x.get("is_edited") else ""
+            it = QListWidgetItem(f"{idx}) {x['text']}{badge}\n     ← المستلمون: {summary}")
+            it.setData(Qt.ItemDataRole.UserRole, idx - 1)
+            self.list.addItem(it)
+
+    @safe
+    def add_note(self) -> None:
+        if self._readonly:
+            return
+        dlg = DistNoteItemDialog(self, default_targets_fn=self._default_targets_fn)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_item:
+            self._items.append(dlg.result_item)
+            self._render()
+
+    @safe
+    def edit_selected(self) -> None:
+        if self._readonly:
+            return
+        cur = self.list.currentItem()
+        idx = cur.data(Qt.ItemDataRole.UserRole) if cur else None
+        if idx is None or not (0 <= idx < len(self._items)):
+            info(self, "اختر ملاحظة من القائمة أولًا.")
+            return
+        old = self._items[idx]
+        dlg = DistNoteItemDialog(self, old, default_targets_fn=self._default_targets_fn)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_item:
+            updated = dict(dlg.result_item)
+            if old.get("id"):
+                updated["id"] = old["id"]
+                updated["is_edited"] = old.get("is_edited", False) or (old.get("text") != updated["text"])
+            self._items[idx] = updated
+            self._render()
+
+    @safe
+    def remove_selected(self) -> None:
+        if self._readonly:
+            return
+        cur = self.list.currentItem()
+        idx = cur.data(Qt.ItemDataRole.UserRole) if cur else None
+        if idx is None or not (0 <= idx < len(self._items)):
+            info(self, "اختر ملاحظة من القائمة أولًا.")
+            return
+        self._items.pop(idx)
+        self._render()
+
+
 # ---------------------------------------------------------------- نافذة إضافة / تعديل
 class CorrespondenceDialog(QDialog):
     """نموذج الإضافة/التعديل (مكاتبة أو إشارة بنفس الشكل). الترتيب: نوع، رقم، تاريخ، تاريخ الاستلام، عنوان، الجهة،
-    ملاحظات، ثم التوزيعة، العرض، الرد، المرفقات، الربط بين الوارد والصادر."""
+    ملاحظات التوزيع الإلكتروني، ثم التوزيعة، العرض، الرد، المرفقات، الربط بين الوارد والصادر."""
     FIXED = ("القائد", "ض.أ", "ض.ع")
 
     def __init__(self, parent, cid: int | None = None, kind: str = "correspondence"):
@@ -2249,7 +2435,11 @@ class CorrespondenceDialog(QDialog):
         self.received_time_on.toggled.connect(self.received_time.setEnabled)
         self.received_box = QWidget(); rb = QHBoxLayout(self.received_box); rb.setContentsMargins(0, 0, 0, 0)
         rb.addWidget(self.received_date, 1); rb.addWidget(self.received_time_on); rb.addWidget(self.received_time)
-        self.notes = QPlainTextEdit(); self.notes.setFixedHeight(80)
+        self._legacy_notes = ""                # يحفظ قيمة عمود notes القديم للسجلات الأرشيفية دون فقدانها
+        self.dist_notes_box = DistNotesEditorWidget(
+            self,
+            default_targets_fn=lambda: self._sel(self.branches, self.departments, self.officers, self.positions),
+        )
 
         # ---------------- التوزيعة: الفرع والقسم والضابط المسؤول + ثلاثة ثابتون (القائد، ض.أ، ض.ع)
         self.branches = MultiSelect("branch", "التوزيعة: الأفرع")
@@ -2325,7 +2515,7 @@ class CorrespondenceDialog(QDialog):
         for label_w, widget in [(f"نوع ال{self.one} *", self.type), (f"رقم ال{self.one} *", self.number),
                                 (self.date_label, self.date), (self.received_label, self.received_box),
                                 (f"عنوان ال{self.one} *", self.title), (self.party_label, self.party),
-                                ("الجهات الصادر إليها", self.recipients), (self.directed_label, self.directed), ("ملاحظات", self.notes)]:
+                                ("الجهات الصادر إليها", self.recipients), (self.directed_label, self.directed)]:
             lab = label_w if isinstance(label_w, QLabel) else QLabel(label_w)
             lab.setObjectName("fieldLabel")
             self.form.addRow(lab, widget)
@@ -2362,6 +2552,7 @@ class CorrespondenceDialog(QDialog):
         cl = QVBoxLayout(content); cl.setContentsMargins(4, 4, 8, 4); cl.setSpacing(8)
         cl.addWidget(self.seen_label)
         cl.addWidget(form_card)
+        cl.addWidget(self.dist_notes_box)
         cl.addWidget(self.dist_title); cl.addWidget(self.dist_card)
         cl.addWidget(self.present_title); cl.addWidget(self.pres_card)
         cl.addWidget(self.wf_title); cl.addWidget(self.wf_card)
@@ -2440,7 +2631,7 @@ class CorrespondenceDialog(QDialog):
     def _lock(self) -> None:
         """وضع العرض فقط (للمشاهد): لا تعديل ولا حفظ."""
         self.setWindowTitle(f"تفاصيل {self.one}")
-        for w in (self.type, self.number, self.date, self.received_box, self.title, self.party, self.recipients, self.directed, self.notes, self.branches,
+        for w in (self.type, self.number, self.date, self.received_box, self.title, self.party, self.recipients, self.directed, self.dist_notes_box, self.branches,
                   self.departments, self.officers, self.positions, self.btn_save, self.btn_add_file, self.btn_remove_file, self.needs_resp,
                   self.resp_branches, self.resp_departments, self.resp_officers, self.resp_positions, self.pres_branches,
                   self.pres_departments, self.pres_officers, self.pres_positions, self.visit_box, self.voyage_box):
@@ -2504,7 +2695,9 @@ class CorrespondenceDialog(QDialog):
         if incoming and obj.received_time:                                  # السجلات القديمة بلا وقت تبقى بلا وقت
             self.received_time_on.setChecked(True)
             self.received_time.setTime(QTime(obj.received_time.hour, obj.received_time.minute))
-        self.notes.setPlainText(obj.notes)
+        self._legacy_notes = obj.notes or ""
+        from . import dist_notes as dn
+        self.dist_notes_box.set_items(dn.list_record_notes(self.kind, self.cid))
         self.needs_resp.setCurrentIndex(self.needs_resp.findData(bool(obj.response_required)))
         if obj.response_required and obj.response_status in workflow.RESPONSE_DONE:
             self.needs_resp.setItemText(1, "✔ تم الرد")          # اكتملت عملية الرد (كل المسؤولين ردّوا)
@@ -2650,7 +2843,7 @@ class CorrespondenceDialog(QDialog):
                 return
         needs = incoming and bool(self.needs_resp.currentData())
         data = {"type": ctype, "number": number, "date": py_date(self.date.date()), "title": title,
-                "notes": self.notes.toPlainText().strip(),
+                "notes": self._legacy_notes,
                 "origin_entity_id": party_id if incoming else None,
                 "response_required": needs}
         if not incoming:
@@ -2665,7 +2858,7 @@ class CorrespondenceDialog(QDialog):
                   "response": self._sel(self.resp_branches, self.resp_departments, self.resp_officers, self.resp_positions) if needs
                   else {"branch": [], "department": [], "person": [], "position": []}} if incoming else None)
         rid = sv.save(data, self.cid, self.new_links, self.removed_ids, self.kind, self.link_ids, None, targets, tasks,
-                      self.loaded_at if self.cid else None)
+                      self.loaded_at if self.cid else None, dist_notes=self.dist_notes_box.payload())
         problems = self.visit_box.apply(rid) + self.voyage_box.apply(rid)      # ربط/فك الزيارات والطلعات بعد حفظ السجل
         if problems:
             warn(self, "تم الحفظ، لكن تعذّر ربط بعض العناصر:\n" + "\n".join(dict.fromkeys(problems)))

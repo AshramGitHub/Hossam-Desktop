@@ -754,6 +754,75 @@ class PositionPerson(Base):
     ended_by: Mapped[str] = mapped_column(String(60), default="")
 
 
+class DistNote(Base):
+    """ملاحظة توزيع إلكتروني مستقلة مرتبطة بمكاتبة أو إشارة وموجَّهة لمستلمين محددين."""
+    __tablename__ = "dist_notes"
+    __table_args__ = (Index("ix_dist_notes_record", "kind", "record_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)          # correspondence / signal
+    record_id: Mapped[int] = mapped_column(Integer, index=True)
+    text: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    is_edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_by: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
+    updated_by: Mapped[str] = mapped_column(String(60), default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+
+
+class DistNoteTarget(Base):
+    """مستلمو كل ملاحظة توزيع إلكتروني (فرع / قسم / ضابط / عمل إضافي)."""
+    __tablename__ = "dist_note_targets"
+    __table_args__ = (
+        UniqueConstraint("note_id", "target_type", "target_id"),
+        Index("ix_dist_note_targets_target", "target_type", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    note_id: Mapped[int] = mapped_column(Integer, ForeignKey("dist_notes.id", ondelete="CASCADE"), index=True)
+    target_type: Mapped[str] = mapped_column(String(12))               # branch / department / person / position
+    target_id: Mapped[int] = mapped_column(Integer)
+    assigned_at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
+
+
+class DistNoteAck(Base):
+    """سجل تأكيد الاطلاع والفهم على الملاحظات (تاريخي للإضافة فقط): تأكيد واحد لكل (ملاحظة، نسخة، هدف) يكفي للمجموعة."""
+    __tablename__ = "dist_note_acks"
+    __table_args__ = (
+        UniqueConstraint("note_id", "note_version", "target_type", "target_id"),
+        Index("ix_dist_note_acks_note_ver", "note_id", "note_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    note_id: Mapped[int] = mapped_column(Integer, ForeignKey("dist_notes.id", ondelete="CASCADE"), index=True)
+    note_version: Mapped[int] = mapped_column(Integer, default=1)
+    target_type: Mapped[str] = mapped_column(String(12))
+    target_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(Integer)
+    username: Mapped[str] = mapped_column(String(60))
+    actor_name: Mapped[str] = mapped_column(String(120), default="")
+    person_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    branch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
+
+
+class DistNoteRevision(Base):
+    """سجل تعديلات ملاحظة التوزيع الإلكتروني (النص السابق والجديد ونوع التعديل والمعدِّل والوقت)."""
+    __tablename__ = "dist_note_revisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    note_id: Mapped[int] = mapped_column(Integer, ForeignKey("dist_notes.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    old_text: Mapped[str] = mapped_column(Text, default="")
+    new_text: Mapped[str] = mapped_column(Text, default="")
+    is_major: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    edited_by: Mapped[str] = mapped_column(String(60), default="")
+    edited_at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
+    details: Mapped[str] = mapped_column(Text, default="")
+
+
 # نوع السجل -> (جدول السجل، جدول مرفقاته، اسم عمود الربط، الاسم المفرد والجمع للعرض)
 KINDS = {
     "correspondence": {"record": Correspondence, "attachment": Attachment, "fk": "correspondence_id",
