@@ -723,15 +723,26 @@ def pending_actions(f: Filters, category: str = "") -> list[dict]:
 
 def follow_up(f: Filters, honor_view_as: bool = False) -> tuple[list[dict], list[dict]]:
     """مركز المتابعة بتبويباته: (البنود المفتوحة، المهام المنجزة) من مرور واحد على السجلات.
-    honor_view_as=True (شاشة مركز المتابعة فقط): لو اختار المدير «عرض حساب شخص» فالقصر بنطاق ذلك الحساب في الاستعلام وفي التصفية معًا."""
+    honor_view_as=True (شاشة مركز المتابعة فقط): لو اختار المدير «عرض حساب شخص» فالقصر بنطاق ذلك الحساب في الاستعلام وفي التصفية معًا.
+    في وضع «ما يخص حسابي فقط» أو «عرض حساب شخص»:
+    - المهام المسندة لهدف محدد (عرض أو رد على فرع/قسم/ضابط/عمل إضافي) لا تظهر إلا لصاحبها ضمن نطاقه (visible_scope)،
+      فلا تظهر مهمة عرض/رد لفرع آخر لمجرد أن الحساب استلم السجل في التوزيع الإلكتروني.
+    - البنود غير المسندة (بدون target_type/target_id) تبقى مرتبطة بسجلات الحساب (related)."""
     require("view")
     f = replace(f, view_as=honor_view_as, followup_only=True)
     entries = _entries(f)
     pending, done = _pending_rows(entries, f), _done_rows(entries, f)
-    from . import viewscope
-    related = viewscope.related_for_current(honor_view_as)           # نطاق العرض الموحّد: None = كل البيانات
-    if related is not None:
-        keep = lambda r: r["record_id"] in related.get(r["kind"], ())             # noqa: E731
+    from . import security, viewscope
+    me = security.current()
+    with Session() as s:
+        scope = viewscope.visible_scope(s, me, honor_view_as) if me is not None else None
+        related = viewscope.related_records(s, me, honor_view_as) if (me is not None and scope is not None) else None
+    if scope is not None:
+        def keep(r: dict) -> bool:
+            tt, tid = r.get("target_type"), r.get("target_id")
+            if tt and tid is not None:
+                return (tt, tid) in scope
+            return related is not None and r["record_id"] in related.get(r["kind"], ())
         pending, done = [r for r in pending if keep(r)], [r for r in done if keep(r)]
     return pending, done
 
