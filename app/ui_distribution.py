@@ -162,30 +162,44 @@ class DistributionGroupCard(QFrame):
             self.toggle.setChecked(True)
 
     def _build_notes_box(self, rec_notes: list[dict]) -> QFrame:
+        import html
         box = QFrame()
         box.setStyleSheet("QFrame { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; }")
         bl = QVBoxLayout(box); bl.setContentsMargins(10, 6, 10, 6); bl.setSpacing(6)
         hdr = QLabel("📝  ملاحظات التوزيع الإلكتروني:"); hdr.setStyleSheet("color: #92400e; font-weight: bold; background: transparent; border: none;")
         bl.addWidget(hdr)
+        can_edit = security.can("edit") and not self.view_as
         for n in rec_notes:
-            row = QHBoxLayout(); row.setSpacing(8)
-            edited_tag = ' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">معدّلة</span>' if n.get("is_edited") else ""
+            row = QHBoxLayout(); row.setSpacing(6)
+            ver_tag = f" (نسخة {n['version']})" if n.get("version", 1) > 1 else ""
+            edited_tag = f' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">✎ معدّلة{ver_tag}</span>' if n.get("is_edited") else ""
             if n["all_confirmed"]:
                 actors = "، ".join(dict.fromkeys(t["confirmed_by"] for t in n["targets"] if t["confirmed_by"]))
-                st_html = f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ تم تأكيد الاطلاع والفهم ({n["confirmed_count"]}/{n["total_targets"]})' + (f' — {actors}' if actors else '') + '</span>'
+                st_html = f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ تم تأكيد الاطلاع والفهم ({n["confirmed_count"]}/{n["total_targets"]})' + (f' — {html.escape(actors)}' if actors else '') + '</span>'
             elif n["is_overdue"]:
                 st_html = f'<span style="color:{LATE_RED};font-weight:bold;">⚠ متأخرة ({n["confirmed_count"]}/{n["total_targets"]})</span>'
             else:
                 st_html = f'<span style="color:#b45309;font-weight:bold;">⏳ بانتظار تأكيد الاطلاع والفهم ({n["confirmed_count"]}/{n["total_targets"]})</span>'
-            txt_lbl = QLabel(f"<b>•</b> {n['text']}{edited_tag}<br>{st_html}")
+            txt_lbl = QLabel(f"<b>•</b> {html.escape(n['text'])}{edited_tag}<br>{st_html}")
             txt_lbl.setWordWrap(True); txt_lbl.setTextFormat(Qt.TextFormat.RichText)
             txt_lbl.setStyleSheet("background: transparent; border: none; color: #1e293b; font-size: 13px;")
             row.addWidget(txt_lbl, 1)
             if n.get("can_ack"):
                 btn_ack = make_button("✔  تأكيد الاطلاع والفهم", lambda _c=False, nid=n["id"]: self._ack_note(nid), "success")
                 row.addWidget(btn_ack, 0, Qt.AlignmentFlag.AlignTop)
+            if can_edit:
+                btn_ed = make_button("✏️ تعديل", lambda _c=False, nid=n["id"]: self._edit_note(nid), "gray")
+                row.addWidget(btn_ed, 0, Qt.AlignmentFlag.AlignTop)
+            btn_hist = make_button("📜", lambda _c=False, nid=n["id"]: DistNoteHistoryDialog(self.window(), nid).exec(), "gray")
+            btn_hist.setToolTip("سجل التعديلات وتأكيدات الاطلاع التاريخية")
+            row.addWidget(btn_hist, 0, Qt.AlignmentFlag.AlignTop)
             bl.addLayout(row)
         return box
+
+    @safe
+    def _edit_note(self, note_id: int) -> None:
+        if EditDistNoteDialog(self.window(), note_id).exec() == QDialog.DialogCode.Accepted:
+            QTimer.singleShot(0, self.on_change)
 
     @safe
     def _ack_note(self, note_id: int) -> None:
@@ -649,7 +663,7 @@ class DistNotesFollowupPanel(QWidget):
             tlbl.setStyleSheet("background: transparent; font-size: 12.5px;")
             cl.addWidget(tlbl)
 
-            # أزرار الإجراء: فتح أصل المكاتبة/الإشارة + تأكيد الاطلاع والفهم
+            # أزرار الإجراء: فتح أصل المكاتبة/الإشارة + تأكيد الاطلاع والفهم + تعديل (محرر/مدير) + سجل التعديلات
             btns = QHBoxLayout(); btns.setSpacing(8)
             btn_open = make_button(f"📎  فتح أصل ال{klbl}", lambda _c=False, k=n["kind"], rid=n["record_id"]: open_record_attachments(self.window(), rid, k), "gray")
             btns.addWidget(btn_open)
@@ -661,8 +675,147 @@ class DistNotesFollowupPanel(QWidget):
                     self._on_change()
                     self.changed.emit()
                 btns.addWidget(make_button("✔  تأكيد الاطلاع والفهم", _do_ack, "success"))
+            if security.can("edit"):
+                def _do_edit(_c=False, nid=n["id"]):
+                    if EditDistNoteDialog(self.window(), nid).exec() == QDialog.DialogCode.Accepted:
+                        self.refresh()
+                        self._on_change()
+                        self.changed.emit()
+                btns.addWidget(make_button("✏️  تعديل الملاحظة", _do_edit, "gray"))
+            btns.addWidget(make_button("📜  سجل التعديلات والتأكيدات", lambda _c=False, nid=n["id"]: DistNoteHistoryDialog(self.window(), nid).exec(), "gray"))
             btns.addStretch(1)
             cl.addLayout(btns)
             self.body.addWidget(card)
         self.body.addStretch(1)
+
+
+class EditDistNoteDialog(QDialog):
+    """تعديل ملاحظة توزيع إلكتروني بعد التوزيع (للمحرر ومدير النظام فقط) مع خيار التعديل الجوهري."""
+
+    def __init__(self, parent, note_id: int):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QCheckBox, QFormLayout, QPlainTextEdit
+        from sqlalchemy import select
+        from . import dist_notes as dn
+        from .database import DistNote, DistNoteTarget, Session
+        from .ui import MultiSelect
+
+        self.note_id = note_id
+        self.setWindowTitle("تعديل ملاحظة التوزيع الإلكتروني")
+        self.resize(560, 500)
+        with Session() as s:
+            note = s.get(DistNote, note_id)
+            if note is None or note.is_deleted:
+                raise security.AppError("الملاحظة غير موجودة.")
+            self._orig_text = note.text
+            tmap: dict[str, list[int]] = {t: [] for t in dn.TARGET_TYPES}
+            for row in s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id == note_id)).all():
+                if row.target_type in tmap:
+                    tmap[row.target_type].append(row.target_id)
+
+        self.txt = QPlainTextEdit()
+        self.txt.setPlainText(self._orig_text)
+        self.txt.setMinimumHeight(95)
+
+        self.major_cb = QCheckBox("تعديل جوهري — إلزام المستلمين بإعادة تأكيد الاطلاع والفهم على النسخة الجديدة")
+        self.major_cb.setToolTip("التأكيدات السابقة تبقى محفوظة في السجل التاريخي ولا تُحذف.")
+        self.major_cb.setChecked(False)
+        self.txt.textChanged.connect(self._on_text_changed)
+
+        self.branches = MultiSelect("branch", "مستلمو الملاحظة: الأفرع"); self.branches.set_value(tmap["branch"])
+        self.departments = MultiSelect("department", "مستلمو الملاحظة: الأقسام"); self.departments.set_value(tmap["department"])
+        self.officers = MultiSelect("person", "مستلمو الملاحظة: الضباط"); self.officers.set_value(tmap["person"])
+        self.positions = MultiSelect("position", "مستلمو الملاحظة: الأعمال الإضافية"); self.positions.set_value(tmap["position"])
+
+        lay = QVBoxLayout(self)
+        lay.addWidget(page_title("✏️  تعديل ملاحظة التوزيع الإلكتروني"))
+        l1 = QLabel("نص الملاحظة *"); l1.setObjectName("fieldLabel")
+        lay.addWidget(l1); lay.addWidget(self.txt)
+        lay.addWidget(self.major_cb)
+        form = QFormLayout(); form.setVerticalSpacing(8)
+        for lbl, w in (("الأفرع", self.branches), ("الأقسام", self.departments),
+                       ("الضباط", self.officers), ("الأعمال الإضافية", self.positions)):
+            lb = QLabel(lbl); lb.setObjectName("fieldLabel"); form.addRow(lb, w)
+        lay.addLayout(form)
+
+        row = QHBoxLayout()
+        row.addWidget(make_button("✔  حفظ التعديل", self.save_edit, "success"))
+        row.addWidget(make_button("إلغاء", self.reject, "gray"))
+        row.addStretch()
+        lay.addLayout(row)
+
+    def _on_text_changed(self) -> None:
+        from . import textutil
+        changed = textutil.normalize(self.txt.toPlainText().strip()) != textutil.normalize(self._orig_text)
+        self.major_cb.setChecked(changed)
+
+    @safe
+    def save_edit(self) -> None:
+        from . import dist_notes as dn
+        from .ui import toast
+        targets = {
+            "branch": self.branches.value(),
+            "department": self.departments.value(),
+            "person": self.officers.value(),
+            "position": self.positions.value(),
+        }
+        res = dn.edit_note(self.note_id, self.txt.toPlainText().strip(), targets, is_major=self.major_cb.isChecked())
+        if res.get("changed"):
+            msg = f"تم حفظ التعديل (النسخة {res['version']} — مطلوب إعادة تأكيد الاطلاع)" if res.get("is_major") else "تم حفظ تعديل الملاحظة"
+            toast(self.parent() or self, msg)
+        self.accept()
+
+
+class DistNoteHistoryDialog(QDialog):
+    """سجل تعديلات الملاحظة وتأكيدات الاطلاع التاريخية لكل النسخ."""
+
+    def __init__(self, parent, note_id: int):
+        super().__init__(parent)
+        from . import dist_notes as dn
+        self.setWindowTitle("سجل الملاحظة والتأكيدات التاريخية")
+        self.resize(740, 500)
+        data = dn.note_history(note_id)
+        note = data["note"]
+
+        lay = QVBoxLayout(self)
+        lay.addWidget(page_title(f"📜  سجل الملاحظة (النسخة الحالية: {note['version']})"))
+        cur_lbl = QLabel(f"النص الحالي: {note['text']}")
+        cur_lbl.setWordWrap(True)
+        cur_lbl.setStyleSheet("background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 7px; padding: 8px 10px; font-weight: bold;")
+        lay.addWidget(cur_lbl)
+
+        h1 = QLabel(f"سجل التعديلات ({len(data['revisions'])})"); h1.setObjectName("sectionTitle")
+        lay.addWidget(h1)
+        rev_tbl = QTableWidget(len(data["revisions"]), 5)
+        rev_tbl.setHorizontalHeaderLabels(["النسخة", "الوقت", "المعدِّل", "النوع", "النص السابق ← الجديد"])
+        rev_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        rev_tbl.verticalHeader().setVisible(False)
+        for i, r in enumerate(data["revisions"]):
+            vals = [
+                f"v{r['version']}",
+                fmt_dt(r["edited_at"]),
+                r["edited_by"] or "—",
+                "جوهري (إعادة تأكيد)" if r["is_major"] else "تعديل بسيط",
+                f"{r['old_text']}  ←  {r['new_text']}" if r["old_text"] != r["new_text"] else (r["details"] or "—"),
+            ]
+            for c, v in enumerate(vals):
+                rev_tbl.setItem(i, c, QTableWidgetItem(v))
+        rev_tbl.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(rev_tbl, 1)
+
+        h2 = QLabel(f"سجل تأكيدات الاطلاع والفهم التاريخي ({len(data['acks'])})"); h2.setObjectName("sectionTitle")
+        lay.addWidget(h2)
+        ack_tbl = QTableWidget(len(data["acks"]), 4)
+        ack_tbl.setHorizontalHeaderLabels(["النسخة", "المستلم (الهدف)", "الحساب المؤكِّد", "وقت التأكيد"])
+        ack_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        ack_tbl.verticalHeader().setVisible(False)
+        for i, a in enumerate(data["acks"]):
+            for c, v in enumerate([f"v{a['version']}", f"{a['target_label']}: {a['target_name']}", a["actor_name"], fmt_dt(a["at"])]):
+                ack_tbl.setItem(i, c, QTableWidgetItem(v))
+        ack_tbl.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(ack_tbl, 1)
+
+        row = QHBoxLayout(); row.addStretch(); row.addWidget(make_button("إغلاق", self.accept, "gray"))
+        lay.addLayout(row)
+
 

@@ -433,3 +433,147 @@ def followup_notes(status: str = "all", now=None, honor_view_as: bool = False) -
     rows.sort(key=lambda v: (0 if v["is_overdue"] else (1 if not v["all_confirmed"] else 2), -(v["id"])))
     return {"rows": rows, "counts": counts}
 
+
+# ---------------------------------------------------------------- المرحلة 4: تعديل الملاحظات بعد التوزيع + سجل التعديلات
+def edit_note(
+    note_id: int,
+    new_text: str,
+    targets: dict[str, list[int]] | None = None,
+    *,
+    is_major: bool | None = None,
+) -> dict:
+    """تعديل ملاحظة توزيع إلكتروني بعد توزيعها (للمحرر ومدير النظام فقط — صلاحية edit).
+    - يحفظ النص السابق والجديد والوقت والمعدِّل في dist_note_revisions.
+    - التعديل الجوهري (is_major=True، أو تلقائيًا عند تغيّر النص الفعلي إذا كان is_major=None) يرفع رقم النسخة
+      فيُطلب من المستلمين إعادة تأكيد الاطلاع والفهم على النسخة الجديدة مع بقاء التأكيدات السابقة محفوظة في السجل.
+    - لا يمس أصل المكاتبة/الإشارة ولا التوزيع الإلكتروني الأساسي."""
+    import json
+    from . import textutil
+    from .database import AuditLog
+
+    me = require("edit")
+    txt = str(new_text or "").strip()
+    if not txt:
+        raise AppError("نص الملاحظة لا يمكن أن يكون فارغًا.")
+    now = clock.now()
+
+    with Session() as s, s.begin():
+        note = s.get(DistNote, note_id)
+        if note is None or note.is_deleted:
+            raise AppError("الملاحظة غير موجودة.")
+        cur_rows = list(s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id == note_id)).all())
+        cur_map = {(r.target_type, r.target_id): r for r in cur_rows}
+
+        if targets is not None:
+            clean_t = _clean_targets(targets)
+            if not any(clean_t.values()):
+                raise AppError("يجب تحديد مستلم واحد على الأقل للملاحظة.")
+            want = {(tt, tid) for tt, ids in clean_t.items() for tid in ids}
+        else:
+            want = set(cur_map.keys())
+
+        old_txt = note.text
+        text_changed = old_txt != txt
+        substantive_change = textutil.normalize(old_txt) != textutil.normalize(txt)
+        targets_changed = set(cur_map.keys()) != want
+        if not text_changed and not targets_changed:
+            return {"id": note.id, "version": note.version, "changed": False, "is_major": False}
+
+        major = bool(is_major) if is_major is not None else bool(substantive_change)
+        if text_changed:
+            note.text = txt
+            note.is_edited = True
+        if major:
+            note.version = (note.version or 1) + 1
+        note.updated_by = me.username
+        note.updated_at = now
+
+        added_t = removed_t = 0
+        if targets_changed:
+            for pair, row in list(cur_map.items()):
+                if pair not in want:
+                    s.delete(row)
+                    removed_t += 1
+            for tt, tid in want:
+                if (tt, tid) not in cur_map:
+                    s.add(DistNoteTarget(note_id=note.id, target_type=tt, target_id=tid, assigned_at=now))
+                    added_t += 1
+
+        detail_parts = []
+        if major:
+            detail_parts.append("تعديل جوهري — يتطلب إعادة تأكيد الاطلاع والفهم")
+        elif text_changed:
+            detail_parts.append("تعديل نصي بسيط")
+        if added_t or removed_t:
+            detail_parts.append(f"المستلمون: +{added_t} / -{removed_t}")
+
+        s.add(DistNoteRevision(
+            note_id=note.id,
+            version=note.version,
+            old_text=old_txt,
+            new_text=note.text,
+            is_major=major,
+            edited_by=me.username,
+            edited_at=now,
+            details=" | ".join(detail_parts),
+        ))
+        s.add(AuditLog(
+            timestamp=now, user_id=me.id, username=me.username,
+            action="dist_note_edit", entity=note.kind, entity_id=note.record_id,
+            details=json.dumps({
+                "رقم الملاحظة": note.id, "النسخة": note.version,
+                "تعديل جوهري": "نعم" if major else "لا",
+                "التفاصيل": " | ".join(detail_parts),
+            }, ensure_ascii=False),
+        ))
+        return {
+            "id": note.id,
+            "version": note.version,
+            "changed": True,
+            "is_major": major,
+            "added_targets": added_t,
+            "removed_targets": removed_t,
+        }
+
+
+def note_history(note_id: int) -> dict:
+    """سجل تعديلات الملاحظة وتأكيدات الاطلاع التاريخية لكل النسخ (لا تُفقد أي تأكيدات سابقة)."""
+    require("view")
+    with Session() as s:
+        note = s.get(DistNote, note_id)
+        if note is None:
+            raise AppError("الملاحظة غير موجودة.")
+        revs = list(s.scalars(select(DistNoteRevision).where(
+            DistNoteRevision.note_id == note_id
+        ).order_by(DistNoteRevision.id.desc())).all())
+        acks = list(s.scalars(select(DistNoteAck).where(
+            DistNoteAck.note_id == note_id
+        ).order_by(DistNoteAck.note_version.desc(), DistNoteAck.at.desc())).all())
+        t_objs = [DistNoteTarget(note_id=note_id, target_type=a.target_type, target_id=a.target_id) for a in acks]
+        names = _target_name_map(s, t_objs)
+        return {
+            "note": {
+                "id": note.id, "text": note.text, "version": note.version, "is_edited": bool(note.is_edited),
+                "created_by": note.created_by, "created_at": note.created_at,
+                "updated_by": note.updated_by, "updated_at": note.updated_at,
+            },
+            "revisions": [
+                {
+                    "id": r.id, "version": r.version, "old_text": r.old_text, "new_text": r.new_text,
+                    "is_major": bool(r.is_major), "edited_by": r.edited_by, "edited_at": r.edited_at,
+                    "details": r.details,
+                }
+                for r in revs
+            ],
+            "acks": [
+                {
+                    "id": a.id, "version": a.note_version,
+                    "target_label": TARGET_LABELS.get(a.target_type, a.target_type),
+                    "target_name": names.get((a.target_type, a.target_id), "(محذوف)"),
+                    "actor_name": a.actor_name or a.username, "username": a.username, "at": a.at,
+                }
+                for a in acks
+            ],
+        }
+
+
