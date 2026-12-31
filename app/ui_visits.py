@@ -166,6 +166,7 @@ class VisitDialog(QDialog):
             return
         new_id = sv.lookup_add(kind, name.strip())
         target = self.entities if is_ent else self.companies
+        target.reload()
         cur = list(target.value())
         if new_id not in cur:
             cur.append(new_id)

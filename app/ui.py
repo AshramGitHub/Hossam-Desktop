@@ -5045,6 +5045,10 @@ class MainWindow(QMainWindow):
             from .ui_distribution import ElectronicDistributionsPage
             return ElectronicDistributionsPage()
 
+        def _make_bundle():
+            from .ui_bundle import BundleExportPage
+            return BundleExportPage()
+
         def _make_backup():
             p = BackupPage()
             p.restored.connect(self.after_restore)
@@ -5052,7 +5056,7 @@ class MainWindow(QMainWindow):
             return p
 
         # ترتيب القائمة الجانبية: لوحة المعلومات، مركز المتابعة، التوزيعات الإلكترونية، المكاتبات، الإشارات، الزيارات، طلعات الإبحار، الإشعارات،
-        # ثم (حسب الصلاحية) إدارة القوائم، النسخ الاحتياطي، المستخدمون، سجل الأحداث
+        # استخراج ونسخ ملفاتي (متاحة لكل الحسابات)، ثم (حسب الصلاحية) إدارة القوائم، النسخ الاحتياطي، المستخدمون، سجل الأحداث
         specs: list[tuple[str, object]] = [
             ("لوحة المعلومات", None),
             ("مركز المتابعة", _make_pending),
@@ -5062,6 +5066,7 @@ class MainWindow(QMainWindow):
             ("الزيارات", _make_visits),
             ("طلعات الإبحار", _make_voyages),
             ("الإشعارات", _make_notify),
+            ("استخراج ونسخ ملفاتي", _make_bundle),
         ]
         if security.can("manage_lists"):
             specs.append(("إدارة القوائم", ListsPage))
@@ -5082,7 +5087,8 @@ class MainWindow(QMainWindow):
 
         self.sidebar = QListWidget(); self.sidebar.setObjectName("sidebar")
         icons = {"لوحة المعلومات": "📊", "المكاتبات والبحث": "📨", "الإشارات والبحث": "📡", "مركز المتابعة": "✅",
-                 "إدارة القوائم": "🗂", "النسخ الاحتياطي": "💾", "المستخدمون": "👥", "سجل الأحداث": "🧾", "الإشعارات": "🔔", "الزيارات": "🏢", "طلعات الإبحار": "⚓", "التوزيعات الإلكترونية": "📬"}
+                 "إدارة القوائم": "🗂", "النسخ الاحتياطي": "💾", "المستخدمون": "👥", "سجل الأحداث": "🧾", "الإشعارات": "🔔",
+                 "استخراج ونسخ ملفاتي": "📦", "الزيارات": "🏢", "طلعات الإبحار": "⚓", "التوزيعات الإلكترونية": "📬"}
         self.icons = icons
         self.sidebar.addItems([f"{icons.get(name, '•')}   {name}" for name, _page in self.pages])
         title = QWidget(); title.setObjectName("brandBox")

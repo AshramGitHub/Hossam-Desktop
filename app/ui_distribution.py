@@ -189,12 +189,12 @@ class DistributionGroupCard(QFrame):
         bl = QVBoxLayout(box); bl.setContentsMargins(10, 6, 10, 6); bl.setSpacing(6)
         hdr = QLabel("📝  ملاحظات التوزيع الإلكتروني:"); hdr.setStyleSheet("color: #92400e; font-weight: bold; background: transparent; border: none;")
         bl.addWidget(hdr)
-        can_edit = security.can("edit") and not self.view_as
         for n in rec_notes:
             row = QHBoxLayout(); row.setSpacing(6)
             ver_tag = f" (نسخة {n['version']})" if n.get("version", 1) > 1 else ""
             edited_tag = f' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">✎ معدّلة{ver_tag}</span>' if n.get("is_edited") else ""
-            # إظهار أصحاب الملاحظة (المستلمين المحددين لها) وموقف كل واحد منهم بوضوح
+            sender = html.escape(n.get("created_by_display") or n.get("created_by") or "—")
+            # إظهار مُرسِل الملاحظة (الحساب + الفرع) وأصحاب الملاحظة (المستلمين المحددين لها) وموقف كل واحد منهم بوضوح
             owner_parts = []
             for t in n["targets"]:
                 tname = f"{html.escape(t['target_label'])}: {html.escape(t['target_name'])}"
@@ -208,7 +208,10 @@ class DistributionGroupCard(QFrame):
             owners_html = "  |  ".join(owner_parts)
             txt_lbl = QLabel(
                 f"<b>•</b> {html.escape(n['text'])}{edited_tag}"
-                f"<br><span style='color:#475569;font-size:12px;'>الموجّهة إلى: </span>{owners_html}"
+                f"<br><span style='color:#475569;font-size:12px;'>من: </span>"
+                f"<span style='color:#1d4ed8;font-weight:bold;font-size:12px;'>{sender}</span>"
+                f"  <span style='color:#94a3b8;'>←</span>  "
+                f"<span style='color:#475569;font-size:12px;'>الموجّهة إلى: </span>{owners_html}"
             )
             txt_lbl.setWordWrap(True); txt_lbl.setTextFormat(Qt.TextFormat.RichText)
             txt_lbl.setStyleSheet("background: transparent; border: none; color: #1e293b; font-size: 13px;")
@@ -216,7 +219,7 @@ class DistributionGroupCard(QFrame):
             if n.get("can_ack"):
                 btn_ack = make_button("✔  تأكيد الاطلاع والفهم", lambda _c=False, nid=n["id"]: self._ack_note(nid), "success")
                 row.addWidget(btn_ack, 0, Qt.AlignmentFlag.AlignTop)
-            if can_edit:
+            if n.get("can_edit") and not self.view_as:
                 btn_ed = make_button("✏️ تعديل", lambda _c=False, nid=n["id"]: self._edit_note(nid), "gray")
                 row.addWidget(btn_ed, 0, Qt.AlignmentFlag.AlignTop)
             btn_hist = make_button("📜", lambda _c=False, nid=n["id"]: DistNoteHistoryDialog(self.window(), nid).exec(), "gray")
@@ -657,7 +660,6 @@ class DistNotesFollowupPanel(QWidget):
         for n in rows:
             grouped.setdefault((n["kind"], n["record_id"]), []).append(n)
 
-        can_edit = security.can("edit")
         for (kind, rec_id), gnotes in grouped.items():
             first = gnotes[0]
             has_overdue = any(x["is_overdue"] for x in gnotes)
@@ -698,6 +700,7 @@ class DistNotesFollowupPanel(QWidget):
 
                 ver_tag = f" (نسخة {n['version']})" if n.get("version", 1) > 1 else ""
                 edited_tag = f' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">✎ معدّلة{ver_tag}</span>' if n.get("is_edited") else ""
+                sender = html.escape(n.get("created_by_display") or n.get("created_by") or "—")
 
                 t_parts = []
                 for t in n["targets"]:
@@ -713,7 +716,10 @@ class DistNotesFollowupPanel(QWidget):
                 hline = QHBoxLayout(); hline.setSpacing(6)
                 txt_lbl = QLabel(
                     f"<b>📝 {html.escape(n['text'])}</b>{edited_tag}"
-                    f"<br><span style='color:#475569;font-size:12px;'>الموجّهة إلى: </span>{'  |  '.join(t_parts)}"
+                    f"<br><span style='color:#475569;font-size:12px;'>من: </span>"
+                    f"<span style='color:#1d4ed8;font-weight:bold;font-size:12px;'>{sender}</span>"
+                    f"  <span style='color:#94a3b8;'>←</span>  "
+                    f"<span style='color:#475569;font-size:12px;'>الموجّهة إلى: </span>{'  |  '.join(t_parts)}"
                 )
                 txt_lbl.setWordWrap(True); txt_lbl.setTextFormat(Qt.TextFormat.RichText)
                 txt_lbl.setStyleSheet("background: transparent; border: none; color: #0f172a; font-size: 13px;")
@@ -721,7 +727,7 @@ class DistNotesFollowupPanel(QWidget):
 
                 if n.get("can_ack"):
                     hline.addWidget(make_button("✔  تأكيد الاطلاع والفهم", lambda _c=False, nid=n["id"]: self._ack_note(nid), "success"), 0, Qt.AlignmentFlag.AlignTop)
-                if can_edit:
+                if n.get("can_edit"):
                     hline.addWidget(make_button("✏️ تعديل", lambda _c=False, nid=n["id"]: self._edit_note(nid), "gray"), 0, Qt.AlignmentFlag.AlignTop)
                 btn_h = make_button("📜 السجل", lambda _c=False, nid=n["id"]: self._open_history(nid), "gray")
                 hline.addWidget(btn_h, 0, Qt.AlignmentFlag.AlignTop)
@@ -848,7 +854,8 @@ class DistNoteHistoryDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.addWidget(page_title(f"📜  سجل الملاحظة (النسخة الحالية: {note['version']})"))
-        cur_lbl = QLabel(f"النص الحالي: {note['text']}")
+        sender_lbl = note.get("created_by_display") or note.get("created_by") or "—"
+        cur_lbl = QLabel(f"النص الحالي: {note['text']}\nالمُرسِل: {sender_lbl}   |   تاريخ الإنشاء: {fmt_dt(note.get('created_at'))}")
         cur_lbl.setWordWrap(True)
         cur_lbl.setStyleSheet("background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 7px; padding: 8px 10px; font-weight: bold;")
         lay.addWidget(cur_lbl)
@@ -863,7 +870,7 @@ class DistNoteHistoryDialog(QDialog):
             vals = [
                 f"v{r['version']}",
                 fmt_dt(r["edited_at"]),
-                r["edited_by"] or "—",
+                r.get("edited_by_display") or r["edited_by"] or "—",
                 "جوهري (إعادة تأكيد)" if r["is_major"] else "تعديل بسيط",
                 f"{r['old_text']}  ←  {r['new_text']}" if r["old_text"] != r["new_text"] else (r["details"] or "—"),
             ]

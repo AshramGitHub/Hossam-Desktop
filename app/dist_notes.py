@@ -153,6 +153,27 @@ def save_record_notes(s, kind: str, record_id: int, items: list[dict] | None, ac
     return {"added": added, "updated": updated, "removed": removed}
 
 
+def _user_display_map(s, usernames: set[str]) -> dict[str, str]:
+    """يحوّل أسماء المستخدمين إلى «الاسم الكامل (الفرع)» لعرض مُرسِل/معدِّل الملاحظة بوضوح في كل الواجهات."""
+    from .database import User
+    clean = {u for u in usernames if u}
+    if not clean:
+        return {}
+    users = list(s.scalars(select(User).where(User.username.in_(clean))).all())
+    pids = {u.person_id for u in users if u.person_id}
+    persons = {p.id: p for p in s.scalars(select(Person).where(Person.id.in_(pids))).all()} if pids else {}
+    bids = {u.branch_id for u in users if u.branch_id} | {p.branch_id for p in persons.values() if p.branch_id}
+    branches = {b.id: b.name for b in s.scalars(select(Branch).where(Branch.id.in_(bids))).all()} if bids else {}
+    out: dict[str, str] = {}
+    for u in users:
+        p = persons.get(u.person_id) if u.person_id else None
+        name = (p.label if p is not None else None) or u.full_name or u.username
+        bid = u.branch_id or (p.branch_id if p is not None else None)
+        bname = branches.get(bid, "") if bid else ""
+        out[u.username] = f"{name} ({bname})" if bname else name
+    return out
+
+
 def list_record_notes(kind: str, record_id: int) -> list[dict]:
     """جلب ملاحظات التوزيع الإلكتروني النشطة لسجل محدد مع مستلميها مرتّبين."""
     require("view")
@@ -165,6 +186,7 @@ def list_record_notes(kind: str, record_id: int) -> list[dict]:
         if not notes:
             return []
         nids = [n.id for n in notes]
+        sender_map = _user_display_map(s, {n.created_by for n in notes if n.created_by})
         t_by_note: dict[int, dict[str, list[int]]] = {nid: {t: [] for t in TARGET_TYPES} for nid in nids}
         for row in s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id.in_(nids))).all():
             if row.target_type in TARGET_TYPES:
@@ -185,6 +207,7 @@ def list_record_notes(kind: str, record_id: int) -> list[dict]:
                 "version": n.version,
                 "is_edited": bool(n.is_edited),
                 "created_by": n.created_by,
+                "created_by_display": sender_map.get(n.created_by, n.created_by or "—"),
                 "created_at": n.created_at,
                 "updated_by": n.updated_by,
                 "updated_at": n.updated_at,
@@ -233,6 +256,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
     my_scope = viewscope.account_scope(s, user) if (user is not None and user.is_active and not viewing_other) else frozenset()
 
     nids = [n.id for n in notes]
+    sender_map = _user_display_map(s, {n.created_by for n in notes if n.created_by})
     all_targets = list(s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id.in_(nids))).all())
     all_acks = list(s.scalars(select(DistNoteAck).where(DistNoteAck.note_id.in_(nids))).all())
     names = _target_name_map(s, all_targets)
@@ -302,6 +326,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
         total_t = len(details)
         all_conf = total_t > 0 and confirmed_cnt == total_t
         status_key = "confirmed" if all_conf else ("overdue" if overdue_cnt > 0 else "pending")
+        can_edit_note = (me.role in ("admin", "editor") or (n.created_by or "") == me.username) and not viewing_other
         out.append({
             "id": n.id,
             "kind": n.kind,
@@ -315,6 +340,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
             "version": n.version,
             "is_edited": bool(n.is_edited),
             "created_by": n.created_by,
+            "created_by_display": sender_map.get(n.created_by, n.created_by or "—"),
             "created_at": n.created_at,
             "updated_by": n.updated_by,
             "updated_at": n.updated_at,
@@ -327,6 +353,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
             "is_overdue": overdue_cnt > 0,
             "status": status_key,
             "can_ack": bool(my_pending) and not viewing_other,
+            "can_edit": can_edit_note,
             "my_pending_targets": my_pending,
             "my_confirmed_by": list(dict.fromkeys(my_confirmed_by)),
         })
@@ -442,7 +469,7 @@ def edit_note(
     *,
     is_major: bool | None = None,
 ) -> dict:
-    """تعديل ملاحظة توزيع إلكتروني بعد توزيعها (للمحرر ومدير النظام فقط — صلاحية edit).
+    """تعديل ملاحظة توزيع إلكتروني بعد توزيعها (للمحرر أو مدير النظام أو الحساب الذي أنشأ الملاحظة فقط).
     - يحفظ النص السابق والجديد والوقت والمعدِّل في dist_note_revisions.
     - التعديل الجوهري (is_major=True، أو تلقائيًا عند تغيّر النص الفعلي إذا كان is_major=None) يرفع رقم النسخة
       فيُطلب من المستلمين إعادة تأكيد الاطلاع والفهم على النسخة الجديدة مع بقاء التأكيدات السابقة محفوظة في السجل.
@@ -451,7 +478,7 @@ def edit_note(
     from . import textutil
     from .database import AuditLog
 
-    me = require("edit")
+    me = require("view")
     txt = str(new_text or "").strip()
     if not txt:
         raise AppError("نص الملاحظة لا يمكن أن يكون فارغًا.")
@@ -461,6 +488,8 @@ def edit_note(
         note = s.get(DistNote, note_id)
         if note is None or note.is_deleted:
             raise AppError("الملاحظة غير موجودة.")
+        if me.role not in ("admin", "editor") and (note.created_by or "") != me.username:
+            raise security.PermissionDenied("تعديل الملاحظة متاح فقط لصاحبها الذي أنشأها أو للمحرر أو مدير النظام.")
         cur_rows = list(s.scalars(select(DistNoteTarget).where(DistNoteTarget.note_id == note_id)).all())
         cur_map = {(r.target_type, r.target_id): r for r in cur_rows}
 
@@ -551,16 +580,21 @@ def note_history(note_id: int) -> dict:
         ).order_by(DistNoteAck.note_version.desc(), DistNoteAck.at.desc())).all())
         t_objs = [DistNoteTarget(note_id=note_id, target_type=a.target_type, target_id=a.target_id) for a in acks]
         names = _target_name_map(s, t_objs)
+        umap = _user_display_map(s, {note.created_by, note.updated_by} | {r.edited_by for r in revs if r.edited_by})
         return {
             "note": {
                 "id": note.id, "text": note.text, "version": note.version, "is_edited": bool(note.is_edited),
-                "created_by": note.created_by, "created_at": note.created_at,
+                "created_by": note.created_by,
+                "created_by_display": umap.get(note.created_by, note.created_by or "—"),
+                "created_at": note.created_at,
                 "updated_by": note.updated_by, "updated_at": note.updated_at,
             },
             "revisions": [
                 {
                     "id": r.id, "version": r.version, "old_text": r.old_text, "new_text": r.new_text,
-                    "is_major": bool(r.is_major), "edited_by": r.edited_by, "edited_at": r.edited_at,
+                    "is_major": bool(r.is_major), "edited_by": r.edited_by,
+                    "edited_by_display": umap.get(r.edited_by, r.edited_by or "—"),
+                    "edited_at": r.edited_at,
                     "details": r.details,
                 }
                 for r in revs
