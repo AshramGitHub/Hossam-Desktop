@@ -347,7 +347,7 @@ class BundleExportPage(QWidget):
         )
         if res["missing_count"]:
             msg += f"• ملفات غير موجودة لم تُنسخ: {res['missing_count']} (مذكورة في تقرير_النسخ.txt)\n"
-        info(self, msg, "تم الاستخراج بنجاح")
+        info(self, msg)
 
     def _open_last_dir(self) -> None:
         if self._last_output and Path(self._last_output).exists():

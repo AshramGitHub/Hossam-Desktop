@@ -5159,6 +5159,15 @@ class MainWindow(QMainWindow):
         )
         self.account_warn.setVisible(False)
         self.account_warnings: list[str] = []
+        self.btn_online = make_button("🟢 المتصلون 1", self._show_online_popup, "gray")
+        self.btn_online.setToolTip("الحسابات المتصلة الآن على البرنامج (اضغط أو قف للعرض)")
+        self.btn_online.setFixedHeight(32)
+        self.btn_online.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_online.setStyleSheet(
+            "QPushButton { background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; "
+            "border-radius: 8px; padding: 2px 9px; font-weight: bold; font-size: 12px; }"
+            "QPushButton:hover { background: #d1fae5; }"
+        )
         self.btn_refresh_top = make_button("🔄  تحديث", self.refresh_all, "gray")
         self.btn_refresh_top.setToolTip("تحديث بيانات الصفحة الحالية والإشعارات والعدّادات (F5)")
         self.btn_refresh_top.setFixedHeight(32); self.btn_refresh_top.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -5175,7 +5184,8 @@ class MainWindow(QMainWindow):
         follow_scope(self, lambda _m: self._schedule_badges(generate=False))
         self.bell.setFixedHeight(32); self.bell.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         row1 = QHBoxLayout(); row1.setSpacing(6)
-        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.btn_lock_top); row1.addWidget(self.bell)
+        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_online); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.btn_lock_top); row1.addWidget(self.bell)
+        row1.setAlignment(self.btn_online, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.btn_refresh_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.btn_lock_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.bell, Qt.AlignmentFlag.AlignVCenter)
@@ -5466,14 +5476,63 @@ class MainWindow(QMainWindow):
                 with perf.measure("عدّاد الجديد (Seen)"):
                     counts["المكاتبات والبحث"] = reports.seen_counts(reports.Filters(scoped=True), "correspondence")["unseen"]
                     counts["الإشارات والبحث"] = reports.seen_counts(reports.Filters(scoped=True), "signal")["unseen"]
+            with perf.measure("عدّاد التوزيعات المتأخرة"):
+                from . import distribution
+                counts["التوزيعات الإلكترونية"] = distribution.late_count()
             with perf.measure("عدّاد الإشعارات"):
                 counts["الإشعارات"] = sv.notification_count()
             self._side_counts = counts
             self._render_sidebar_items()
             n = counts["الإشعارات"]
             self.bell.setText(f"🔔  الإشعارات" + (f"  ({n})" if n else ""))
+            self._update_online_indicator()
         except Exception:
             log.exception("تعذّر تحديث العدادات")
+
+    def _update_online_indicator(self) -> list[dict]:
+        """تحديث عدّاد وتلميح «المتصلون الآن» فوق الشاشة بجانب زر التحديث والقفل."""
+        try:
+            sessions = sv.active_sessions_details()
+        except Exception:
+            sessions = []
+        cnt = len(sessions)
+        self.btn_online.setText(f"🟢 المتصلون {cnt}")
+        if sessions:
+            lines = ["المتصلون الآن على البرنامج:"]
+            for s in sessions:
+                br = f" — {s['branch']}" if s["branch"] else ""
+                me_tag = " (أنت)" if s["is_me"] else ""
+                host = f" [{s['host']}]" if s["host"] else ""
+                lines.append(f"• {s['full_name']}{br}{me_tag}{host}")
+            self.btn_online.setToolTip("\n".join(lines))
+        else:
+            self.btn_online.setToolTip("لا يوجد متصلون حاليًا")
+        return sessions
+
+    @safe
+    def _show_online_popup(self) -> None:
+        """عرض قائمة مختصرة بالحسابات المتصلة الآن عند الضغط على زر «المتصلون»."""
+        sessions = self._update_online_indicator()
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; font-size: 13px; }"
+            "QMenu::item { padding: 6px 14px; color: #0f172a; }"
+            "QMenu::item:disabled { color: #065f46; font-weight: bold; }"
+        )
+        hdr = menu.addAction(f"🟢  المتصلون الآن ({len(sessions)})")
+        hdr.setEnabled(False)
+        menu.addSeparator()
+        if not sessions:
+            empty = menu.addAction("لا يوجد متصلون حاليًا")
+            empty.setEnabled(False)
+        else:
+            for s in sessions:
+                br = f"  ({s['branch']})" if s["branch"] else ""
+                me_tag = "  • أنت" if s["is_me"] else ""
+                host = f"  [{s['host']}]" if s["host"] else ""
+                act = menu.addAction(f"👤  {s['full_name']}{br}{me_tag}{host}")
+                act.setEnabled(False)
+        menu.exec(self.btn_online.mapToGlobal(self.btn_online.rect().bottomRight()))
 
     def open_visits_view(self, target: str) -> None:
         """من مؤشر في لوحة المعلومات: قائمة الزيارات المرتبطة به (تبويب) أو زيارة بعينها (visit:<id>)."""

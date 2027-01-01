@@ -193,6 +193,7 @@ class DistributionGroupCard(QFrame):
             row = QHBoxLayout(); row.setSpacing(6)
             ver_tag = f" (نسخة {n['version']})" if n.get("version", 1) > 1 else ""
             edited_tag = f' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">✎ معدّلة{ver_tag}</span>' if n.get("is_edited") else ""
+            out_tag = ' <span style="background:#dbeafe;color:#1e40af;padding:1px 6px;border-radius:4px;font-size:11px;">📤 صادرة منك</span>' if n.get("is_outgoing") else ""
             sender = html.escape(n.get("created_by_display") or n.get("created_by") or "—")
             # إظهار مُرسِل الملاحظة (الحساب + الفرع) وأصحاب الملاحظة (المستلمين المحددين لها) وموقف كل واحد منهم بوضوح
             owner_parts = []
@@ -208,7 +209,7 @@ class DistributionGroupCard(QFrame):
                     owner_parts.append(f'<span style="color:{col};font-weight:bold;">{ic} {tname}</span>')
             owners_html = "  |  ".join(owner_parts)
             txt_lbl = QLabel(
-                f"<b>•</b> {html.escape(n['text'])}{edited_tag}"
+                f"<b>•</b> {html.escape(n['text'])}{out_tag}{edited_tag}"
                 f"<br><span style='color:#475569;font-size:12px;'>من: </span>"
                 f"<span style='color:#1d4ed8;font-weight:bold;font-size:12px;'>{sender}</span>"
                 f"  <span style='color:#94a3b8;'>←</span>  "
@@ -624,6 +625,7 @@ class DistNotesFollowupPanel(QWidget):
             ("pending", "⏳  تحتاج تأكيد"),
             ("overdue", "⚠  متأخرة"),
             ("confirmed", "✔  تم التأكيد"),
+            ("outgoing", "📤  الملاحظات الصادرة"),
             ("all", "📚  الكل"),
         ], "pending")
         self.bar.changed.connect(self.refresh)
@@ -708,6 +710,7 @@ class DistNotesFollowupPanel(QWidget):
 
                 ver_tag = f" (نسخة {n['version']})" if n.get("version", 1) > 1 else ""
                 edited_tag = f' <span style="background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:4px;">✎ معدّلة{ver_tag}</span>' if n.get("is_edited") else ""
+                out_tag = ' <span style="background:#dbeafe;color:#1e40af;padding:1px 6px;border-radius:4px;font-size:11px;">📤 صادرة منك</span>' if n.get("is_outgoing") else ""
                 sender = html.escape(n.get("created_by_display") or n.get("created_by") or "—")
 
                 t_parts = []
@@ -724,7 +727,7 @@ class DistNotesFollowupPanel(QWidget):
 
                 hline = QHBoxLayout(); hline.setSpacing(6)
                 txt_lbl = QLabel(
-                    f"<b>📝 {html.escape(n['text'])}</b>{edited_tag}"
+                    f"<b>📝 {html.escape(n['text'])}</b>{out_tag}{edited_tag}"
                     f"<br><span style='color:#475569;font-size:12px;'>من: </span>"
                     f"<span style='color:#1d4ed8;font-weight:bold;font-size:12px;'>{sender}</span>"
                     f"  <span style='color:#94a3b8;'>←</span>  "

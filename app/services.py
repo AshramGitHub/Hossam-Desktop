@@ -1873,7 +1873,10 @@ def unmark_seen(record_id: int, kind: str = "correspondence") -> None:
 
 
 # ---------------------------------------------------------------- الإشعارات
-_NOTIFY = ("create",)                       # الردود لم تعد إشعارات: الجديد ثم Seen فقط
+_NOTIFY_BASIC = ("create", "dist_note_ack")
+_NOTIFY_ADMIN = ("create", "update", "distribution_confirm", "dist_note_ack", "dist_note_edit",
+                 "present_complete", "response_complete", "seen")
+_NOTIFY = _NOTIFY_BASIC
 NOTIFY_RETENTION_DAYS = 30                  # المقروء الأقدم من ذلك يُحذف تلقائيًا
 
 
@@ -1881,8 +1884,16 @@ _VISIT_NOTICES = ("visit_soon", "visit_today", "visit_needs_report")      # تن
 _VOYAGE_NOTICES = ("voyage_soon", "voyage_needs_completion")                # تنبيهات الطلعات (من «النظام»)
 
 
-def _notification_query(me_id: int, me_name: str, after: int | None):
-    q = select(AuditLog).where(or_(and_(AuditLog.action.in_(_NOTIFY), AuditLog.entity.in_(tuple(KINDS))),
+def _is_notif_privileged(s, me) -> bool:
+    if me.role == "admin":
+        return True
+    u = s.get(User, me.id)
+    return bool(u and u.is_commander)
+
+
+def _notification_query(me_id: int, me_name: str, after: int | None, is_privileged: bool = False):
+    actions = _NOTIFY_ADMIN if is_privileged else _NOTIFY_BASIC
+    q = select(AuditLog).where(or_(and_(AuditLog.action.in_(actions), AuditLog.entity.in_(tuple(KINDS))),
                                    and_(AuditLog.action.in_(_VISIT_NOTICES), AuditLog.entity == "visit"),
                                    and_(AuditLog.action.in_(_VOYAGE_NOTICES), AuditLog.entity == "voyage")),
                                AuditLog.username != me_name)
@@ -1916,15 +1927,21 @@ def _open_work_map(s, kind: str, recs: dict) -> dict[int, tuple[bool, bool]]:
 
 
 def _visible_events(s, me, after: int | None = None, limit: int | None = None) -> list[tuple]:
-    """الإشعارات السارية (أحدث حدث لكل سجل ونوع) بعد فلترة المحذوف وما انتهت مهمته. القائمة والعدّاد يعتمدان عليها معًا.
-    تُحمَّل السجلات والمهام والزيارات دفعة واحدة لكل نوع (بدون استعلام لكل إشعار) حتى لا تبطؤ على السيرفر/الشبكة.
-    «جديدة» تزول بإنجاز مهام السجل، «تم الرد» تزول لو أُعيد فتح الرد، Seen تزول لو أُلغي التعليم؛
-    وما لا يحتاج إجراءً يبقى إشعار وروده (معلومة)."""
-    q = _notification_query(me.id, me.username, after).order_by(AuditLog.id.desc()).limit(600)
+    """الإشعارات السارية بعد فلترة المحذوف.
+    - الحساب العادي: السجلات الجديدة في نطاقه + تأكيد/تعليق على ملاحظة أرسلها + الزيارات والطلعات.
+    - القائد ومدير النظام: كل الأحداث التشغيلية (جديد، تعديل، تأكيد توزيع، تأكيد/تعليق ملاحظة، تعديل ملاحظة، عرض، رد، Seen، زيارات، طلعات)."""
+    is_priv = _is_notif_privileged(s, me)
+    q = _notification_query(me.id, me.username, after, is_privileged=is_priv).order_by(AuditLog.id.desc()).limit(600)
     events, seen_keys = [], set()
     for a in s.scalars(q).all():
-        key = (a.entity, a.entity_id, a.action)
-        if not a.entity_id or key in seen_keys:
+        if not a.entity_id:
+            continue
+        # للأحداث المتعددة (تأكيد توزيع، تأكيد/تعليق ملاحظة، تعديل، عرض، رد) نحتفظ بكل حدث برقم a.id حتى لا يطغى حدث على آخر
+        if a.action in ("create", "seen", *_VISIT_NOTICES, *_VOYAGE_NOTICES):
+            key = (a.entity, a.entity_id, a.action)
+        else:
+            key = (a.entity, a.entity_id, a.action, a.id)
+        if key in seen_keys:
             continue
         seen_keys.add(key)
         events.append(a)
@@ -1952,7 +1969,7 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
         voyage_rel = {k: v[0] for k, v in voyages.relevant_voyage_events(s, voyage_events).items()}
     out: list[tuple] = []
     from . import viewscope
-    related = viewscope.related_records(s, me)          # None = «عرض جميع البيانات»؛ وإلا ما يخص الحساب فقط (فرد/فرع/عمل إضافي) بلا تكرار
+    related = None if is_priv else viewscope.related_records(s, me)
     for a in events:
         if a.entity in ("visit", "voyage"):
             rec = (visit_rel if a.entity == "visit" else voyage_rel).get(a.id)
@@ -1962,10 +1979,22 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
             rec = recs.get(a.entity, {}).get(a.entity_id)
             if rec is None:
                 continue
-            if a.action == "seen":
+            if a.action == "dist_note_ack":
+                try:
+                    det = json.loads(a.details) if a.details else {}
+                except ValueError:
+                    det = {}
+                note_sender = (det.get("مرسل الملاحظة") or "").strip()
+                if not is_priv and note_sender != me.username:
+                    continue
+                out.append((a, rec))
+                if limit and len(out) >= limit:
+                    break
+                continue
+            elif a.action == "seen":
                 ok = bool(rec.seen_by_co)
-            elif a.action == "response_complete":
-                ok = rec.response_status in ("issued", "closed")
+            elif a.action in ("response_complete", "present_complete", "distribution_confirm", "dist_note_edit", "update"):
+                ok = True
             else:
                 needs, is_open = work[a.entity][a.entity_id]
                 ok = (not needs) or is_open
@@ -1994,7 +2023,7 @@ def mark_notification_read(audit_id: int) -> None:
 
 
 def notification_count() -> int:
-    """عدد الإشعارات غير المقروءة السارية للحساب الحالي فقط (أحداث الآخرين: سجل جديد، تم الرد، تنبيهات الزيارات والطلعات)."""
+    """عدد الإشعارات غير المقروءة السارية للحساب الحالي فقط."""
     me = security.current()
     if me is None:
         return 0
@@ -2005,7 +2034,7 @@ def notification_count() -> int:
 
 
 def notifications(limit: int = 100) -> list[dict]:
-    """آخر الإشعارات السارية (المقروء الأقدم من NOTIFY_RETENTION_DAYS يومًا لا يظهر = يُمسح تلقائيًا) مع نصها الجاهز للحساب الحالي فقط: مكاتبة/إشارة جديدة، تم الرد، وتنبيهات الزيارات والطلعات."""
+    """آخر الإشعارات السارية (المقروء الأقدم من NOTIFY_RETENTION_DAYS يومًا لا يظهر = يُمسح تلقائيًا) مع نصها الجاهز للحساب الحالي فقط."""
     me = require("view")
     out: list[dict] = []
     cutoff = datetime.now() - timedelta(days=NOTIFY_RETENTION_DAYS)
@@ -2025,6 +2054,7 @@ def notifications(limit: int = 100) -> list[dict]:
         if vo_events:
             from . import voyages
             vo_dicts = {d["id"]: d for d in voyages.voyage_dicts(s, [rec for _a, rec in vo_events])}
+        user_names = {u.username: (u.full_name or u.username) for u in s.scalars(select(User)).all()}
         for a, rec in events:
             if a.entity == "voyage":
                 icon, kind_, text = voyages.notice_view(vo_dicts[rec.id])
@@ -2039,6 +2069,7 @@ def notifications(limit: int = 100) -> list[dict]:
                             "unread": a.id > read_id and a.id not in read})
                 continue
             one = KINDS[a.entity]["one"]
+            actor_lbl = user_names.get(a.username, a.username or "—")
             try:
                 d = json.loads(a.details) if a.details else {}
             except ValueError:
@@ -2046,14 +2077,38 @@ def notifications(limit: int = 100) -> list[dict]:
             if a.action == "create":
                 icon, kind_ = "🆕", "new"
                 text = f"{one} {rec.type} جديدة رقم {rec.number}: {rec.title}"
+            elif a.action == "update":
+                icon, kind_ = "✏️", "updated"
+                text = f"تم تعديل {one} رقم {rec.number}: {rec.title} (بواسطة {actor_lbl})"
+            elif a.action == "distribution_confirm":
+                icon, kind_ = "✅", "dist_confirm"
+                who_conf = d.get("أكّد") or actor_lbl
+                tgt = next((f"{k}: {v}" for k, v in d.items() if k in ("فرع", "قسم", "ضابط", "الفرع", "القسم", "الضابط", "عمل إضافي")), "")
+                text = f"أكّد {who_conf} الاطلاع على {one} رقم {rec.number}" + (f" ({tgt})" if tgt else "")
+            elif a.action == "dist_note_ack":
+                who_conf = d.get("المؤكِّد") or actor_lbl
+                cm = (d.get("التعليق") or "").strip()
+                if cm:
+                    icon, kind_ = "💬", "note_ack"
+                    text = f"أكّد {who_conf} الاطلاع على الملاحظة ({one} رقم {rec.number}) وعلّق: «{cm}»"
+                else:
+                    icon, kind_ = "✔", "note_ack"
+                    text = f"أكّد {who_conf} الاطلاع والفهم على الملاحظة ({one} رقم {rec.number})"
+            elif a.action == "dist_note_edit":
+                icon, kind_ = "📝", "note_edit"
+                text = f"تم تعديل ملاحظة توزيع على {one} رقم {rec.number} (بواسطة {actor_lbl})"
+            elif a.action == "present_complete":
+                icon, kind_ = "📋", "presented"
+                who = next((v for k, v in d.items() if k in ("الفرع", "القسم", "الضابط", "عمل إضافي")), "")
+                text = f"تم اعتماد العرض على {one} رقم {rec.number}" + (f" ({who})" if who else "")
             elif a.action == "seen":
                 icon, kind_ = "👁", "seen"
                 text = f"{one} رقم {rec.number} شاهدها القائد (Seen by CO)"
             else:
                 icon, kind_ = "↩", "replied"
-                who = next((v for k, v in d.items() if k in ("الفرع", "القسم", "الضابط")), "")
-                how = f"بالصادر {d['الصادر']}" if d.get("الصادر") else f"بدون صادر ({d.get('بدون صادر', '')})"
-                text = f"تم الرد على {one} رقم {rec.number}" + (f" من {who}" if who else "") + f" {how}"
+                who = next((v for k, v in d.items() if k in ("الفرع", "القسم", "الضابط", "عمل إضافي")), "")
+                how = f"بالصادر {d['الصادر']}" if d.get("الصادر") else (f"بدون صادر ({d.get('بدون صادر', '')})" if d.get("بدون صادر") else "")
+                text = f"تم الرد على {one} رقم {rec.number}" + (f" من {who}" if who else "") + (f" {how}" if how else "")
             out.append({"id": a.id, "kind": a.entity, "record_id": a.entity_id, "type": kind_, "icon": icon,
                         "text": text, "who": a.username, "when": a.timestamp,
                         "unread": a.id > read_id and a.id not in read})
@@ -2200,6 +2255,38 @@ def active_sessions(include_me: bool = True) -> list[AppSession]:
     with Session() as s:
         rows = list(s.scalars(select(AppSession).where(AppSession.last_seen >= limit).order_by(AppSession.started_at)).all())
     return rows if include_me else [r for r in rows if r.token != _SESSION["token"]]
+
+
+def active_sessions_details() -> list[dict]:
+    """قائمة الحسابات المتصلة الآن مع الاسم الكامل والفرع واسم الجهاز (لعرضها في شريط المتصلون الآن)."""
+    rows = active_sessions(include_me=True)
+    if not rows:
+        return []
+    my_tok = _SESSION.get("token", "")
+    unames = {r.username for r in rows if r.username}
+    with Session() as s:
+        users = {u.username: u for u in s.scalars(select(User).where(User.username.in_(unames))).all()} if unames else {}
+        pids = {u.person_id for u in users.values() if u.person_id}
+        persons = {p.id: p for p in s.scalars(select(Person).where(Person.id.in_(pids))).all()} if pids else {}
+        bids = {u.branch_id for u in users.values() if u.branch_id} | {p.branch_id for p in persons.values() if p.branch_id}
+        branches = {b.id: b.name for b in s.scalars(select(Branch).where(Branch.id.in_(bids))).all()} if bids else {}
+    out: list[dict] = []
+    for r in rows:
+        u = users.get(r.username)
+        p = persons.get(u.person_id) if (u and u.person_id) else None
+        full = (p.label if p is not None else None) or (u.full_name if u else "") or r.username or "—"
+        bid = (u.branch_id if u else None) or (p.branch_id if p is not None else None)
+        bname = branches.get(bid, "") if bid else ""
+        out.append({
+            "username": r.username or "",
+            "full_name": full,
+            "branch": bname,
+            "host": r.host or "",
+            "is_me": r.token == my_tok,
+            "started_at": r.started_at,
+        })
+    out.sort(key=lambda x: (0 if x["is_me"] else 1, x["full_name"]))
+    return out
 
 
 def _ensure_no_other_sessions() -> None:

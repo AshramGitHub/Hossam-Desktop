@@ -501,13 +501,22 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
         viewing_as = honor_view_as and viewscope_active(s, me)        # «عرض حساب شخص»: رؤية فقط، لا تأكيد ولا تصرف باسم صاحبه
         visible = lambda t, i: scope is None or dist_rules.in_scope(scope, t, i)       # noqa: E731
         own = _scope(s, _actor(s, me))                      # نطاق الحساب الفعلي: للتصرف (فتح المرفق/التأكيد) لا للرؤية
-        active = [t for t in s.scalars(select(RecordTarget).where(RecordTarget.electronic.is_(True), RecordTarget.dist_token != "")
-                                       .order_by(RecordTarget.id)).all() if visible(t.target_type, t.target_id)]
-        active_tokens = {t.dist_token for t in active}
+        all_active_targets = list(s.scalars(select(RecordTarget).where(RecordTarget.electronic.is_(True), RecordTarget.dist_token != "")
+                                            .order_by(RecordTarget.id)).all())
         log = list(s.scalars(select(RecordTargetLog).where(RecordTargetLog.electronic.is_(True), RecordTargetLog.token != "")
                              .order_by(RecordTargetLog.id)).all())
         added_at = {l.token: l for l in log if l.action == "added"}
-        removed = [l for l in log if l.action == "removed" and l.token not in active_tokens and visible(l.target_type, l.target_id)]
+        if scope is None:
+            active = all_active_targets
+            active_tokens = {t.dist_token for t in active}
+            removed = [l for l in log if l.action == "removed" and l.token not in active_tokens]
+        else:
+            # في وضع «ما يخص حسابي فقط»: نجلب كل مستلمي السجل (للعلم عند فتح «المستلمون»)، بينما تقييم الحالة والتأخير يقتصر على مستلمي الحساب فقط!
+            vis_rec_keys = {(t.kind, t.record_id) for t in all_active_targets if visible(t.target_type, t.target_id)}
+            vis_rec_keys |= {(l.kind, l.record_id) for l in log if l.action == "removed" and visible(l.target_type, l.target_id)}
+            active = [t for t in all_active_targets if (t.kind, t.record_id) in vis_rec_keys]
+            active_tokens = {t.dist_token for t in active}
+            removed = [l for l in log if l.action == "removed" and l.token not in active_tokens and (l.kind, l.record_id) in vis_rec_keys]
         tokens = [t.dist_token for t in active] + [l.token for l in removed]
         events: dict[str, list] = defaultdict(list)
         for i in range(0, len(tokens), 500):
@@ -555,9 +564,11 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
 
     rows = []
     for t in active:
-        if not record_ok(t.kind, t.record_id) or not target_ok(t.target_type, t.target_id) \
-                or not _in_date_range(t.electronic_at, f.get("date_from"), f.get("date_to")):
+        in_vis = visible(t.target_type, t.target_id)
+        if not record_ok(t.kind, t.record_id) or not _in_date_range(t.electronic_at, f.get("date_from"), f.get("date_to")):
             continue
+        if in_vis and not target_ok(t.target_type, t.target_id):
+            in_vis = False
         evs = events.get(t.dist_token, [])
         row = dist_rules.evaluate_target(t.electronic_at, [(e.event, e.actor_name, e.at) for e in evs], now, days)
         conf = next((e for e in evs if e.event == "confirmed"), None)
@@ -567,12 +578,16 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
         row.update({"confirmed_account": conf.username if conf else "",
                     "confirmed_account_name": (user_full_names.get(conf.user_id) or conf.actor_name or conf.username) if conf else "",
                     "distributed_at": t.electronic_at, "token": t.dist_token,
-                    "cancelled_at": None, "cancelled_by": "", "mine": mine, "has_attachments": files,
+                    "cancelled_at": None, "cancelled_by": "", "mine": mine, "in_view_scope": in_vis,
+                    "has_attachments": files,
                     "can_confirm": (not viewing_as) and dist_rules.confirm_block_reason(mine, conf is not None, opened_by_me, files) is None})
         rows.append((t.kind, t.record_id, t.target_type, t.target_id, row))
     for l in removed:
-        if not record_ok(l.kind, l.record_id) or not target_ok(l.target_type, l.target_id):
+        in_vis = visible(l.target_type, l.target_id)
+        if not record_ok(l.kind, l.record_id):
             continue
+        if in_vis and not target_ok(l.target_type, l.target_id):
+            in_vis = False
         added = added_at.get(l.token)
         start = added.at if added else None
         if not _in_date_range(start, f.get("date_from"), f.get("date_to")):
@@ -587,8 +602,8 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
             "confirmed_account": conf.username if conf else "",
             "confirmed_account_name": (user_full_names.get(conf.user_id) or conf.actor_name or conf.username) if conf else "",
             "distributed_at": start, "token": l.token,
-            "cancelled_at": l.at, "cancelled_by": l.by_user, "mine": False, "has_attachments": False, "can_confirm": False,
-            "waiting_for": None}))
+            "cancelled_at": l.at, "cancelled_by": l.by_user, "mine": False, "in_view_scope": in_vis,
+            "has_attachments": False, "can_confirm": False, "waiting_for": None}))
     by_record: dict[tuple, list] = defaultdict(list)
     for kind, rid, tt, tid, row in rows:
         row.update({"kind": kind, "record_id": rid, "target_type": tt, "target_id": tid, "target_label": dist_rules.TARGET_LABELS[tt],
@@ -596,18 +611,27 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
         by_record[(kind, rid)].append(row)
     groups = []
     rec_counts = {k: 0 for k in dist_rules.PAGE_STATUSES}
+    eval_all_rows: list[dict] = []
+    matched_records_count = 0
     for (kind, rid), items in by_record.items():
-        active_items = [r for r in items if r["state"] != dist_rules.CANCELLED]
-        cancelled_items = [r for r in items if r["state"] == dist_rules.CANCELLED]
-        has_pending = any(r["state"] in (dist_rules.NEW, dist_rules.OPENED) for r in active_items)
-        all_confirmed = bool(active_items) and not has_pending and all(r["state"] == dist_rules.CONFIRMED for r in active_items)
-        has_active = bool(active_items)
-        has_late = any(r["late"] for r in active_items)
-        has_new = any(r["state"] == dist_rules.NEW for r in active_items)
-        has_opened = any(r["state"] == dist_rules.OPENED for r in active_items)
-        has_cancelled = bool(cancelled_items)
+        # تقييم الحالة والتأخير والعدّادات يتم فقط على المستلمين ضمن نطاق الحساب (في «ما يخص حسابي») أو المستلمين المطابقين للفلتر
+        eval_items = [r for r in items if r.get("in_view_scope", True)]
+        if not eval_items:
+            continue
+        matched_records_count += 1
+        eval_all_rows.extend(eval_items)
 
-        # عدّادات متسقة على مستوى السجل: السجل لا يدخل «تم الاطلاع» إلا بعد تأكيد جميع مستلميه النشطين
+        eval_active = [r for r in eval_items if r["state"] != dist_rules.CANCELLED]
+        eval_cancelled = [r for r in eval_items if r["state"] == dist_rules.CANCELLED]
+        has_pending = any(r["state"] in (dist_rules.NEW, dist_rules.OPENED) for r in eval_active)
+        all_confirmed = bool(eval_active) and not has_pending and all(r["state"] == dist_rules.CONFIRMED for r in eval_active)
+        has_active = bool(eval_active)
+        has_late = any(r["late"] for r in eval_active)
+        has_new = any(r["state"] == dist_rules.NEW for r in eval_active)
+        has_opened = any(r["state"] == dist_rules.OPENED for r in eval_active)
+        has_cancelled = bool(eval_cancelled)
+
+        # عدّادات متسقة على مستوى السجل: في «ما يخص حسابي» لا يتأثر موقفي ببقية المستلمين، بينما عند فتح «المستلمون» يظهر الجميع للعلم
         rec_match = {
             "active": has_active,
             "pending": has_pending,
@@ -616,27 +640,35 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
             "new": has_new,
             "opened": has_opened,
             "cancelled": has_cancelled,
-            "all": bool(items),
+            "all": bool(eval_items),
         }
         for k in rec_counts:
             if rec_match.get(k, False):
                 rec_counts[k] += 1
 
-        if not rec_match.get(status, bool(items)):
+        if not rec_match.get(status, bool(eval_items)):
             continue
-        # عند فتح «المستلمون» يظهر كل مستلمي السجل (من اطّلع ومن لم يطّلع بعد) لتكون الصورة كاملة
-        shown = dist_rules.sort_rows(active_items) + cancelled_items
+        # عند فتح «المستلمون» يظهر كل مستلمي السجل (من اطّلع ومن لم يطّلع بعد — ومستلمو الحساب أولًا) لتكون الصورة كاملة للعلم
+        all_active_rows = [r for r in items if r["state"] != dist_rules.CANCELLED]
+        all_cancelled_rows = [r for r in items if r["state"] == dist_rules.CANCELLED]
+        shown = dist_rules.sort_rows(all_active_rows) + all_cancelled_rows
         if not shown:
             continue
         r = records[(kind, rid)]
         groups.append({"kind": kind, "record_id": rid, "number": r.number, "title": r.title, "rtype": r.type, "date": r.date,
-                       "stats": dist_rules.group_stats(items), "rows": shown,
-                       "latest": max((x["distributed_at"] for x in items if x["distributed_at"]), default=None)})
+                       "stats": dist_rules.group_stats(eval_items), "rows": shown,
+                       "latest": max((x["distributed_at"] for x in eval_items if x["distributed_at"]), default=None)})
     # الأحدث توزيعًا أولًا (ثم الأحدث رقمًا في السجل) — لا يظهر الأقدم فوق الأحدث
     groups.sort(key=lambda g: (-(g["latest"].timestamp() if g["latest"] else 0), -g["record_id"]))
-    all_rows = [row for items in by_record.values() for row in items]
-    return {"groups": groups, "summary": {**dist_rules.group_stats(all_rows), "records": len(by_record), "due_days": days}, "counts": rec_counts,
-            "view_as": viewing_as}
+    return {"groups": groups, "summary": {**dist_rules.group_stats(eval_all_rows), "records": matched_records_count, "due_days": days},
+            "counts": rec_counts, "view_as": viewing_as}
+
+
+def late_count() -> int:
+    """عدد السجلات غير المؤكَّدة/المتأخرة في التوزيعات الإلكترونية ضمن نطاق العرض الحالي (لعرضه كعدّاد في القائمة الجانبية)."""
+    if security.current() is None:
+        return 0
+    return electronic_page({"status": "pending"})["counts"].get("pending", 0)
 
 
 def viewscope_active(s, me) -> bool:

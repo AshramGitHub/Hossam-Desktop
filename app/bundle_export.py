@@ -463,7 +463,10 @@ def export_bundle(
     now = clock.now()
     stamp = now.strftime("%Y-%m-%d_%H%M%S")
     root = dest / f"تجميع_ملفات_{_safe_name(me.username, 20)}_{stamp}"
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise AppError(f"تعذر إنشاء مجلد الاستخراج في المسار المحدد ({exc}). اختر مجلدًا آخر لديك صلاحية الكتابة فيه.") from None
 
     copied_files = 0
     failed_files: list[str] = []

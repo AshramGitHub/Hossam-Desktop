@@ -284,7 +284,8 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
         if rec is None:
             continue
         ntargets = t_by_note.get(n.id, [])
-        if scope is not None:
+        is_outgoing = (n.created_by or "") == me.username and not viewing_other
+        if scope is not None and not is_outgoing:
             ntargets = [t for t in ntargets if (t.target_type, t.target_id) in scope]
             if not ntargets:
                 continue
@@ -340,6 +341,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
             "text": n.text,
             "version": n.version,
             "is_edited": bool(n.is_edited),
+            "is_outgoing": is_outgoing,
             "created_by": n.created_by,
             "created_by_display": sender_map.get(n.created_by, n.created_by or "—"),
             "created_at": n.created_at,
@@ -362,7 +364,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
 
 
 def visible_notes_for_record(kind: str, record_id: int, honor_view_as: bool = False) -> list[dict]:
-    """ملاحظات سجل محدد الموجهة للحساب الحالي فقط (أو كل ملاحظات السجل في وضع «عرض جميع البيانات»)."""
+    """ملاحظات سجل محدد الموجهة للحساب الحالي فقط (أو الصادرة منه، أو كل ملاحظات السجل في وضع «عرض جميع البيانات»)."""
     me = require("view")
     if kind not in KINDS:
         return []
@@ -431,6 +433,7 @@ def acknowledge_note(note_id: int, comment: str = "") -> dict:
         audit_det = {
             "رقم الملاحظة": note.id, "النسخة": note.version,
             "الأهداف المؤكَّدة": confirmed, "المؤكِّد": actor_name,
+            "مرسل الملاحظة": note.created_by or "",
         }
         if clean_comment:
             audit_det["التعليق"] = clean_comment[:200]
@@ -443,7 +446,7 @@ def acknowledge_note(note_id: int, comment: str = "") -> dict:
 
 
 def followup_notes(status: str = "all", now=None, honor_view_as: bool = False) -> dict:
-    """متابعة ملاحظات التوزيع الإلكتروني لمركز المتابعة (تحتاج تأكيد / متأخرة / مؤكدة / الكل) مع العدّادات."""
+    """متابعة ملاحظات التوزيع الإلكتروني لمركز المتابعة (تحتاج تأكيد / متأخرة / مؤكدة / صادرة مني / الكل) مع العدّادات."""
     me = require("view")
     with Session() as s:
         notes = list(s.scalars(select(DistNote).where(DistNote.is_deleted.is_(False)).order_by(DistNote.id.desc())).all())
@@ -453,6 +456,7 @@ def followup_notes(status: str = "all", now=None, honor_view_as: bool = False) -
         "pending": sum(1 for v in all_views if not v["all_confirmed"]),
         "overdue": sum(1 for v in all_views if v["is_overdue"]),
         "confirmed": sum(1 for v in all_views if v["all_confirmed"]),
+        "outgoing": sum(1 for v in all_views if v["is_outgoing"]),
     }
     if status == "pending":
         rows = [v for v in all_views if not v["all_confirmed"]]
@@ -460,6 +464,8 @@ def followup_notes(status: str = "all", now=None, honor_view_as: bool = False) -
         rows = [v for v in all_views if v["is_overdue"]]
     elif status == "confirmed":
         rows = [v for v in all_views if v["all_confirmed"]]
+    elif status == "outgoing":
+        rows = [v for v in all_views if v["is_outgoing"]]
     else:
         rows = all_views
     # الأخطر أولًا: المتأخرة، ثم بانتظار التأكيد، ثم المؤكَّدة
