@@ -5505,11 +5505,16 @@ class MainWindow(QMainWindow):
                 from . import distribution
                 counts["التوزيعات الإلكترونية"] = distribution.late_count()
             with perf.measure("عدّاد متأخرات مركز المتابعة"):
-                from . import dist_notes as _dn, visits as _vs
-                _pres, _resp = reports.follow_up(reports.Filters(scoped=True), honor_view_as=False)
-                _notes_pend = _dn.followup_notes("pending", honor_view_as=False)["counts"].get("pending", 0)
-                _visits_late = len(_vs.summary(scoped=True)["needs_report"])
-                counts["مركز المتابعة"] = len(_pres) + len(_resp) + _notes_pend + _visits_late
+                from . import dist_notes as _dn, distribution as _dist, visits as _vs, voyages as _vo
+                _open_items, _done_items = reports.follow_up(reports.Filters(scoped=True), honor_view_as=False)
+                _n_records = len({(i["kind"], i["record_id"]) for i in _open_items})
+                _n_visits = sum(1 for v in _vs.in_view_scope(_vs.list_visits(), honor_view_as=False)
+                                if v["state"]["key"] == _vs.NEEDS_REPORT)
+                _n_voyages = sum(1 for d in _vo.in_view_scope(_vo.list_voyages(with_links=False), honor_view_as=False)
+                                 if _vo.needs_followup(d))
+                _n_dist = len(_dist.group_followup(_dist.pending_followup(honor_view_as=False)))
+                _n_notes = _dn.followup_notes(status="pending", honor_view_as=False)["counts"].get("pending", 0)
+                counts["مركز المتابعة"] = _n_records + _n_visits + _n_voyages + _n_dist + _n_notes
             with perf.measure("عدّاد الإشعارات"):
                 counts["الإشعارات"] = sv.notification_count()
             self._side_counts = counts
