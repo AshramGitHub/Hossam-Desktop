@@ -81,6 +81,8 @@
 
 - إصلاح رسالتي الخطأ غير المتوقع (`app/ui.py` و`app/ui_dashboard.py`): (1) تعريف دالة التنبيه `warn(parent, text)` في `app/ui.py` لتظهر رسالة «يجب تحديد مستلمين في التوزيع الإلكتروني...» بوضوح عند إضافة مكاتبة/إشارة بدون توزيع بدل `NameError`؛ (2) إصلاح `KeyError: 'color'` داخل `_visit_summary_card` و`_voyage_summary_card` في `PendingPage` باشتقاق لون الشارة من `state["key"]`.
 
+- توضيح شريط بيانات «عرض حساب شخص» (`ViewAsBanner`) في الوضع الليلي (`app/theme.py` و`app/ui_scope.py`): إضافة `#1e1b4b` ← `#e0e7ff` و`#14532d` ← `#86efac` و`#78350f` ← `#fde68a` في `_FG_MAP`، وتكييف شارات الحساب والشخص والفرع والعمل الإضافي مباشرة داخل `ViewAsBanner._add` عند إنشائها.
+
 
 
 

@@ -476,7 +476,13 @@ class ViewAsBanner(QFrame):
         return " | ".join(self._texts)
 
     def _add(self, text: str, css: str, tip: str = "") -> None:
-        label = QLabel(text); label.setStyleSheet(css + " font-size: 13px;")
+        from . import theme
+        full_css = css + " font-size: 13px;"
+        label = QLabel(text)
+        label.setProperty("_light_qss", full_css)
+        dark = theme.is_dark()
+        label.setProperty("_themed_dark", dark)
+        label.setStyleSheet(theme.transform_inline_qss(full_css) if dark else full_css)
         if tip:
             label.setToolTip(tip)
         self._texts.append(text)
