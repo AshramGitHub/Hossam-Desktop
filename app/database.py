@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date, datetime
 from datetime import time as dtime
 from pathlib import Path
@@ -162,23 +163,51 @@ def _setup_connection(dbapi_connection) -> None:
 
 
 _LOCAL_WRITE_VER = 0
+_SIG_LOCAL = threading.local()
+
+
+@contextmanager
+def suppress_sig_bump():
+    """تعطيل تحديث بصمة تغيّر البيانات مؤقتًا للعمليات غير البيانية مثل نبضات الجلسة (session_ping) حتى لا تُفرّغ كاش الصفحات على السيرفر."""
+    prev = getattr(_SIG_LOCAL, "suppress", False)
+    _SIG_LOCAL.suppress = True
+    try:
+        yield
+    finally:
+        _SIG_LOCAL.suppress = prev
+
+
+def _data_rev_path() -> Path:
+    return DB_PATH.with_name(".data_rev")
 
 
 def bump_signature() -> None:
     global _LOCAL_WRITE_VER
     _LOCAL_WRITE_VER += 1
+    try:
+        _data_rev_path().write_text(f"{time.time_ns()}", encoding="ascii")
+    except OSError:
+        pass
 
 
 def db_signature() -> tuple:
-    """بصمة خفيفة جدًا لملف قاعدة البيانات (بدون فتح اتصال ولا قفل شبكة) + عدّاد الكتابات المحلية لمعرفة هل تغيّرت البيانات."""
-    sig = [_LOCAL_WRITE_VER]
-    for p in (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal")):
+    """بصمة تغيّر البيانات الحقيقية فقط (ملف .data_rev الخفيف + عدّاد الكتابات المحلية) مع تجاهل نبضات session_ping من الأجهزة الأخرى على السيرفر."""
+    rev_path = _data_rev_path()
+    try:
+        st = rev_path.stat()
+        return (_LOCAL_WRITE_VER, st.st_mtime_ns, st.st_size)
+    except OSError:
+        # أول تشغيل قبل إنشاء .data_rev: إنشاء العلامة مرة واحدة حتى لا تتأثر بالـ session_ping لاحقًا
         try:
-            st = p.stat()
-            sig.append((st.st_mtime_ns, st.st_size))
+            rev_path.write_text(f"{time.time_ns()}", encoding="ascii")
+            st = rev_path.stat()
+            return (_LOCAL_WRITE_VER, st.st_mtime_ns, st.st_size)
         except OSError:
-            sig.append((0, 0))
-    return tuple(sig)
+            try:
+                st = DB_PATH.stat()
+                return (_LOCAL_WRITE_VER, st.st_mtime_ns, st.st_size)
+            except OSError:
+                return (_LOCAL_WRITE_VER, 0, 0)
 
 
 Session = sessionmaker(engine, expire_on_commit=False)
@@ -186,8 +215,9 @@ Session = sessionmaker(engine, expire_on_commit=False)
 
 @event.listens_for(Session, "after_commit")
 def _on_session_commit(_session) -> None:
-    global _LOCAL_WRITE_VER
-    _LOCAL_WRITE_VER += 1
+    if getattr(_SIG_LOCAL, "suppress", False):
+        return
+    bump_signature()
 
 
 class Base(DeclarativeBase):

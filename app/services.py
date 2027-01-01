@@ -2244,20 +2244,22 @@ SESSION_TIMEOUT_SECONDS = 150          # الجلسة التي لم تُحدَّ
 
 
 def session_start() -> None:
-    """يسجّل أن هذا المستخدم فتح البرنامج الآن (يُحدَّث كل 30 ثانية)."""
+    """يسجّل أن هذا المستخدم فتح البرنامج الآن (يُحدَّث دوريًا في الخلفية دون إبطال كاش الصفحات)."""
+    from . import database as _db
     me = security.current()
     token = uuid.uuid4().hex
-    with Session() as s, s.begin():
+    with _db.suppress_sig_bump(), Session() as s, s.begin():
         s.query(AppSession).filter(AppSession.last_seen < clock.now() - timedelta(days=1)).delete()   # جلسات قديمة منسية
         s.add(AppSession(token=token, username=me.username if me else "", host=socket.gethostname(), pid=os.getpid()))
     _SESSION["token"] = token
 
 
 def session_ping() -> None:
+    from . import database as _db
     token = _SESSION["token"]
     if not token:
         return
-    with Session() as s, s.begin():
+    with _db.suppress_sig_bump(), Session() as s, s.begin():
         row = s.scalars(select(AppSession).where(AppSession.token == token)).first()
         if row is None:                       # مثلًا بعد استعادة نسخة احتياطية: نعيد التسجيل
             me = security.current()
@@ -2267,9 +2269,10 @@ def session_ping() -> None:
 
 
 def session_end() -> None:
+    from . import database as _db
     token, _SESSION["token"] = _SESSION["token"], None
     if token:
-        with Session() as s, s.begin():
+        with _db.suppress_sig_bump(), Session() as s, s.begin():
             s.query(AppSession).filter(AppSession.token == token).delete()
 
 

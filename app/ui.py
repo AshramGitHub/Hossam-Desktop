@@ -5031,6 +5031,7 @@ class LockScreenDialog(QDialog):
 # ---------------------------------------------------------------- النافذة الرئيسية
 class MainWindow(QMainWindow):
     _backup_done = Signal()
+    _badges_ready = Signal(dict, list)
 
     def __init__(self):
         super().__init__()
@@ -5237,6 +5238,10 @@ class MainWindow(QMainWindow):
         row.addWidget(side); row.addWidget(right, 1)
         self.setCentralWidget(central)
         self._backup_done.connect(self._update_backup_note, Qt.ConnectionType.QueuedConnection)
+        self._badges_busy = False
+        self._badges_rerun: bool | None = None
+        self._ping_busy = False
+        self._badges_ready.connect(self._apply_badges_result, Qt.ConnectionType.QueuedConnection)
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=lambda: self.current_list().add_item())
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self.focus_search)
@@ -5475,10 +5480,19 @@ class MainWindow(QMainWindow):
     def _ping(self) -> None:
         if self._check_idle_timeout():
             return
-        try:
-            sv.session_ping()
-        except Exception:
-            log.exception("تعذّر تحديث الجلسة")
+        if self._ping_busy:
+            return
+        self._ping_busy = True
+
+        def _worker() -> None:
+            try:
+                sv.session_ping()
+            except Exception:
+                log.exception("تعذّر تحديث الجلسة")
+            finally:
+                self._ping_busy = False
+
+        threading.Thread(target=_worker, name="session-ping", daemon=True).start()
 
     def _update_backup_note(self) -> None:
         if not security.can("backup"):
@@ -5502,52 +5516,72 @@ class MainWindow(QMainWindow):
         self._update_badges(generate=gen)
 
     def _update_badges(self, generate: bool = True) -> None:
-        """أعداد «الجديد» (لم يشاهده القائد) بجانب المكاتبات والإشارات، وعدد الإشعارات غير المقروءة بجانب الجرس."""
-        if generate:
-            try:
-                from . import visits
-                from . import voyages
-                with perf.measure("توليد تنبيهات الزيارات والطلعات"):
-                    visits.generate_notices()              # تنبيهات الزيارات (اقتراب الموعد / حلوله / بلا تقرير) باسم «النظام»
-                    voyages.generate_notices()             # تنبيهات الطلعات (قريبة / تحتاج استكمال)
-            except Exception:
-                log.exception("تعذّر توليد تنبيهات الزيارات")
-        try:
-            counts = {}
-            if _tracks_unseen():
-                with perf.measure("عدّاد الجديد (Seen)"):
-                    counts["المكاتبات والبحث"] = reports.seen_counts(reports.Filters(scoped=True), "correspondence")["unseen"]
-                    counts["الإشارات والبحث"] = reports.seen_counts(reports.Filters(scoped=True), "signal")["unseen"]
-            with perf.measure("عدّاد التوزيعات المتأخرة"):
-                from . import distribution
-                counts["التوزيعات الإلكترونية"] = distribution.late_count()
-            with perf.measure("عدّاد متأخرات مركز المتابعة"):
-                from . import dist_notes as _dn, distribution as _dist, visits as _vs, voyages as _vo
-                _open_items, _done_items = reports.follow_up(reports.Filters(scoped=True), honor_view_as=False)
-                _n_records = len({(i["kind"], i["record_id"]) for i in _open_items})
-                _n_visits = sum(1 for v in _vs.in_view_scope(_vs.list_visits(), honor_view_as=False)
-                                if v["state"]["key"] == _vs.NEEDS_REPORT)
-                _n_voyages = sum(1 for d in _vo.in_view_scope(_vo.list_voyages(with_links=False), honor_view_as=False)
-                                 if _vo.needs_followup(d))
-                _n_dist = len(_dist.group_followup(_dist.pending_followup(honor_view_as=False)))
-                _n_notes = _dn.followup_notes(status="pending", honor_view_as=False)["counts"].get("pending", 0)
-                counts["مركز المتابعة"] = _n_records + _n_visits + _n_voyages + _n_dist + _n_notes
-            with perf.measure("عدّاد الإشعارات"):
-                counts["الإشعارات"] = sv.notification_count()
-            self._side_counts = counts
-            self._render_sidebar_items()
-            n = counts["الإشعارات"]
-            self.bell.setText(f"🔔  الإشعارات" + (f"  ({n})" if n else ""))
-            self._update_online_indicator()
-        except Exception:
-            log.exception("تعذّر تحديث العدادات")
+        """حساب أعداد «الجديد» والمتأخرات والإشعارات والمتصلين في خيط خلفي حتى لا يتجمّد البرنامج أبدًا على السيرفر المشترك."""
+        if self._badges_busy:
+            self._badges_rerun = bool(self._badges_rerun or generate)
+            return
+        self._badges_busy = True
+        tracks_unseen = _tracks_unseen()
 
-    def _update_online_indicator(self) -> list[dict]:
-        """تحديث عدّاد وتلميح «المتصلون الآن» فوق الشاشة بجانب زر التحديث والقفل."""
-        try:
-            sessions = sv.active_sessions_details()
-        except Exception:
-            sessions = []
+        def _worker() -> None:
+            try:
+                if generate:
+                    try:
+                        from . import visits
+                        from . import voyages
+                        with perf.measure("توليد تنبيهات الزيارات والطلعات"):
+                            visits.generate_notices()              # تنبيهات الزيارات (اقتراب الموعد / حلوله / بلا تقرير) باسم «النظام»
+                            voyages.generate_notices()             # تنبيهات الطلعات (قريبة / تحتاج استكمال)
+                    except Exception:
+                        log.exception("تعذّر توليد تنبيهات الزيارات")
+                counts: dict[str, int] = {}
+                if tracks_unseen:
+                    with perf.measure("عدّاد الجديد (Seen)"):
+                        counts["المكاتبات والبحث"] = reports.seen_counts(reports.Filters(scoped=True), "correspondence")["unseen"]
+                        counts["الإشارات والبحث"] = reports.seen_counts(reports.Filters(scoped=True), "signal")["unseen"]
+                with perf.measure("عدّاد التوزيعات المتأخرة"):
+                    from . import distribution
+                    counts["التوزيعات الإلكترونية"] = distribution.late_count()
+                with perf.measure("عدّاد متأخرات مركز المتابعة"):
+                    from . import dist_notes as _dn, distribution as _dist, visits as _vs, voyages as _vo
+                    _open_items, _done_items = reports.follow_up(reports.Filters(scoped=True), honor_view_as=False)
+                    _n_records = len({(i["kind"], i["record_id"]) for i in _open_items})
+                    _n_visits = sum(1 for v in _vs.in_view_scope(_vs.list_visits(), honor_view_as=False)
+                                    if v["state"]["key"] == _vs.NEEDS_REPORT)
+                    _n_voyages = sum(1 for d in _vo.in_view_scope(_vo.list_voyages(with_links=False), honor_view_as=False)
+                                     if _vo.needs_followup(d))
+                    _n_dist = len(_dist.group_followup(_dist.pending_followup(honor_view_as=False)))
+                    _n_notes = _dn.followup_notes(status="pending", honor_view_as=False)["counts"].get("pending", 0)
+                    counts["مركز المتابعة"] = _n_records + _n_visits + _n_voyages + _n_dist + _n_notes
+                with perf.measure("عدّاد الإشعارات"):
+                    counts["الإشعارات"] = sv.notification_count()
+                try:
+                    sessions = sv.active_sessions_details()
+                except Exception:
+                    sessions = []
+                try:
+                    self._badges_ready.emit(counts, sessions)
+                except RuntimeError:
+                    pass
+            except Exception:
+                log.exception("تعذّر تحديث العدادات")
+            finally:
+                self._badges_busy = False
+
+        threading.Thread(target=_worker, name="update-badges", daemon=True).start()
+
+    def _apply_badges_result(self, counts: dict, sessions: list) -> None:
+        self._side_counts = counts
+        self._render_sidebar_items()
+        n = counts.get("الإشعارات", 0)
+        self.bell.setText(f"🔔  الإشعارات" + (f"  ({n})" if n else ""))
+        self._render_online_indicator(sessions)
+        if self._badges_rerun is not None:
+            gen = self._badges_rerun
+            self._badges_rerun = None
+            self._update_badges(generate=gen)
+
+    def _render_online_indicator(self, sessions: list[dict]) -> list[dict]:
         cnt = len(sessions)
         self.btn_online.setText(f"🟢 {cnt}")
         if sessions:
@@ -5561,6 +5595,14 @@ class MainWindow(QMainWindow):
         else:
             self.btn_online.setToolTip("لا يوجد متصلون حاليًا")
         return sessions
+
+    def _update_online_indicator(self) -> list[dict]:
+        """تحديث عدّاد وتلميح «المتصلون الآن» فوق الشاشة بجانب زر التحديث والقفل."""
+        try:
+            sessions = sv.active_sessions_details()
+        except Exception:
+            sessions = []
+        return self._render_online_indicator(sessions)
 
     def _sync_theme_button(self, dark: bool) -> None:
         self.btn_theme_top.setText("☀️" if dark else "🌙")
