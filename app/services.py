@@ -1873,8 +1873,8 @@ def unmark_seen(record_id: int, kind: str = "correspondence") -> None:
 
 
 # ---------------------------------------------------------------- الإشعارات
-_NOTIFY_BASIC = ("create", "dist_note_add", "dist_note_ack")
-_NOTIFY_ADMIN = ("create", "update", "distribution_confirm", "dist_note_add", "dist_note_ack", "dist_note_edit",
+_NOTIFY_BASIC = ("create", "dist_note_add", "dist_note_ack", "dist_note_comment")
+_NOTIFY_ADMIN = ("create", "update", "distribution_confirm", "dist_note_add", "dist_note_ack", "dist_note_comment", "dist_note_edit",
                  "present_complete", "response_complete", "seen")
 _NOTIFY = _NOTIFY_BASIC
 NOTIFY_RETENTION_DAYS = 30                  # المقروء الأقدم من ذلك يُحذف تلقائيًا
@@ -1993,7 +1993,7 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
                 if limit and len(out) >= limit:
                     break
                 continue
-            elif a.action == "dist_note_ack":
+            elif a.action in ("dist_note_ack", "dist_note_comment"):
                 try:
                     det = json.loads(a.details) if a.details else {}
                 except ValueError:
@@ -2108,15 +2108,15 @@ def notifications(limit: int = 100) -> list[dict]:
                 icon, kind_ = "📝", "note_add"
                 ntxt = (d.get("الملاحظة") or "").strip()
                 text = f"أضاف {actor_lbl} ملاحظة توزيع تخصك على {one} رقم {rec.number}" + (f": «{ntxt}»" if ntxt else "")
-            elif a.action == "dist_note_ack":
+            elif a.action == "dist_note_comment":
                 who_conf = d.get("المؤكِّد") or actor_lbl
                 cm = (d.get("التعليق") or "").strip()
-                if cm:
-                    icon, kind_ = "💬", "note_ack"
-                    text = f"أكّد {who_conf} الاطلاع على الملاحظة ({one} رقم {rec.number}) وعلّق: «{cm}»"
-                else:
-                    icon, kind_ = "✔", "note_ack"
-                    text = f"أكّد {who_conf} الاطلاع والفهم على الملاحظة ({one} رقم {rec.number})"
+                icon, kind_ = "💬", "note_comment"
+                text = f"ردّ {who_conf} بتعليق على الملاحظة ({one} رقم {rec.number}): «{cm}»"
+            elif a.action == "dist_note_ack":
+                who_conf = d.get("المؤكِّد") or actor_lbl
+                icon, kind_ = "✔", "note_ack"
+                text = f"أكّد {who_conf} الاطلاع والفهم على الملاحظة ({one} رقم {rec.number})"
             elif a.action == "dist_note_edit":
                 icon, kind_ = "📝", "note_edit"
                 text = f"عدّل {actor_lbl} ملاحظة توزيع على {one} رقم {rec.number}"

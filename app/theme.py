@@ -14,41 +14,41 @@ _DARK_ENABLED = False
 _FILTER: _ThemePolishFilter | None = None
 
 DARK_BASE_STYLE = """
-QWidget { color: #e2e8f0; font-family: "@FONT@", "Cairo", "Segoe UI", Tahoma, Arial; font-size: 13px; }
+QWidget { color: #f8fafc; font-family: "@FONT@", "Cairo", "Segoe UI", Tahoma, Arial; font-size: 13px; }
 QMainWindow, QDialog, QStackedWidget, QWidget#page { background: #0b1220; }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }
 QLabel { background: transparent; }
-QToolTip { background-color: #0f172a; color: #f8fafc; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
+QToolTip { background-color: #0f172a; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
 QWidget#sidebarBox { background: #070d18; border-left: 1px solid #1e293b; }
 QWidget#brandBox { background: #050912; }
-QListWidget#sidebar { background: #070d18; color: #cbd5e1; border: none; font-size: 13px; outline: 0; padding: 4px 0; }
+QListWidget#sidebar { background: #070d18; color: #e2e8f0; border: none; font-size: 13px; outline: 0; padding: 4px 0; }
 QListWidget#sidebar::item { padding: 7px 12px; margin: 1px 8px; border-radius: 9px; border: none; }
 QListWidget#sidebar::item:hover:!selected { background: #13213a; color: #ffffff; }
 QListWidget#sidebar::item:selected { background: #1e3a6d; color: #ffffff; font-weight: bold; border-right: 4px solid #d9a441; }
 QLabel#pageTitle { font-size: 21px; font-weight: bold; color: #93c5fd; padding-bottom: 2px; }
-QLabel#pageSub { color: #94a3b8; font-size: 12px; }
+QLabel#pageSub { color: #cbd5e1; font-size: 12px; }
 QLabel#sectionTitle { font-size: 15px; font-weight: bold; color: #93c5fd; padding-top: 2px; }
-QLabel#fieldLabel { font-weight: bold; color: #cbd5e1; font-size: 12px; }
+QLabel#fieldLabel { font-weight: bold; color: #e2e8f0; font-size: 12px; }
 QLabel#warn { color: #f87171; font-size: 13px; font-weight: bold; }
 QFrame#card { background: #131d31; border: 1px solid #243452; border-radius: 12px; }
 QFrame#topbar { background: #0f172a; border-bottom: 1px solid #243452; }
-QMenu { background: #131d31; color: #f1f5f9; border: 1px solid #334155; border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 7px 18px; border-radius: 6px; color: #e2e8f0; }
+QMenu { background: #131d31; color: #f8fafc; border: 1px solid #334155; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 7px 18px; border-radius: 6px; color: #f1f5f9; }
 QMenu::item:selected { background: #1e3a6d; color: #ffffff; font-weight: bold; }
-QMenu::item:disabled { color: #64748b; }
+QMenu::item:disabled { color: #94a3b8; }
 QMenu::separator { height: 1px; background: #243452; margin: 4px 8px; }
 QTabWidget::pane { background: #131d31; border: 1px solid #243452; border-radius: 12px; top: -1px; }
-QTabBar::tab { background: #162238; color: #cbd5e1; border: 1px solid #243452; padding: 7px 16px; margin-left: 4px;
+QTabBar::tab { background: #162238; color: #e2e8f0; border: 1px solid #243452; padding: 7px 16px; margin-left: 4px;
     border-top-left-radius: 9px; border-top-right-radius: 9px; font-weight: bold; }
 QTabBar::tab:selected { background: #1e3a6d; color: #ffffff; border-color: #3b82f6; }
 QTabBar::tab:hover:!selected { background: #1e2d4a; color: #ffffff; }
 QLineEdit, QComboBox, QDateEdit, QDateTimeEdit, QPlainTextEdit, QListWidget {
-    background: #0f172a; color: #f1f5f9; border: 1px solid #334155; border-radius: 8px; padding: 4px 8px;
+    background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 4px 8px;
     selection-background-color: #2563eb; selection-color: #ffffff; }
 QLineEdit:hover, QComboBox:hover, QDateEdit:hover { border: 1px solid #475569; }
 QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QPlainTextEdit:focus { border: 2px solid #3b82f6; }
-QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled, QPlainTextEdit:disabled { background: #162033; color: #64748b; }
-QComboBox QAbstractItemView { background: #131d31; color: #f1f5f9; selection-background-color: #1e3a6d; selection-color: #ffffff; border: 1px solid #334155; }
+QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled, QPlainTextEdit:disabled { background: #162033; color: #94a3b8; }
+QComboBox QAbstractItemView { background: #131d31; color: #f8fafc; selection-background-color: #1e3a6d; selection-color: #ffffff; border: 1px solid #334155; }
 QComboBox::drop-down, QDateEdit::drop-down { border: none; width: 26px; }
 QComboBox::down-arrow, QDateEdit::down-arrow { image: url(@ARROW@); width: 14px; height: 9px; }
 QPushButton { background: #2563eb; color: #ffffff; border: none; border-radius: 9px; padding: 6px 14px; font-weight: bold; }
@@ -58,31 +58,31 @@ QPushButton:disabled { background: #1e293b; color: #64748b; }
 QPushButton#success { background: #16a34a; color: #ffffff; } QPushButton#success:hover { background: #15803d; }
 QPushButton#danger { background: #dc2626; color: #ffffff; } QPushButton#danger:hover { background: #b91c1c; }
 QPushButton#orange { background: #d97706; color: #ffffff; } QPushButton#orange:hover { background: #b45309; }
-QPushButton#gray { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+QPushButton#gray { background: #1e293b; color: #f1f5f9; border: 1px solid #334155; }
 QPushButton#gray:hover { background: #283750; color: #ffffff; }
-QPushButton#gray:disabled { background: #131d31; color: #475569; border-color: #1e293b; }
-QPushButton#side { background: rgba(255,255,255,0.07); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.16); }
+QPushButton#gray:disabled { background: #131d31; color: #64748b; border-color: #1e293b; }
+QPushButton#side { background: rgba(255,255,255,0.07); color: #f1f5f9; border: 1px solid rgba(255,255,255,0.16); }
 QPushButton#side:hover { background: rgba(255,255,255,0.15); }
 QPushButton#sideLogout { background: #d9a441; color: #0b1220; } QPushButton#sideLogout:hover { background: #e9b852; }
-QTableWidget { background: #131d31; alternate-background-color: #17233a; color: #f1f5f9; gridline-color: #243452;
+QTableWidget { background: #131d31; alternate-background-color: #17233a; color: #f8fafc; gridline-color: #243452;
     border: 1px solid #243452; border-radius: 10px; selection-background-color: #1e3a8a; selection-color: #ffffff; }
 QTableWidget::item { padding: 4px 6px; }
 QTableWidget::item:hover { background: #1e3152; }
-QHeaderView::section { background: #0d1b34; color: #e2e8f0; padding: 7px 8px; border: none; border-left: 1px solid #243452; font-weight: bold; }
+QHeaderView::section { background: #0d1b34; color: #f1f5f9; padding: 7px 8px; border: none; border-left: 1px solid #243452; font-weight: bold; }
 QHeaderView::section:hover { background: #162b50; }
-QCheckBox { color: #e2e8f0; spacing: 8px; font-weight: bold; }
+QCheckBox { color: #f8fafc; spacing: 8px; font-weight: bold; }
 QCheckBox::indicator, QListWidget::indicator { width: 22px; height: 22px; border: 2px solid #3b82f6; border-radius: 6px; background: #0f172a; }
 QCheckBox::indicator:hover, QListWidget::indicator:hover { border-color: #60a5fa; background: #172544; }
 QCheckBox::indicator:checked, QListWidget::indicator:checked { background: #2563eb; border-color: #3b82f6; image: url(@CHECK@); }
 QCheckBox::indicator:disabled, QListWidget::indicator:disabled { border-color: #334155; background: #162033; }
 QCheckBox::indicator:checked:disabled, QListWidget::indicator:checked:disabled { background: #15803d; border-color: #16a34a; image: url(@CHECK@); }
-QListWidget::item { padding: 8px 6px; border-bottom: 1px solid #1e293b; color: #e2e8f0; }
+QListWidget::item { padding: 8px 6px; border-bottom: 1px solid #1e293b; color: #f8fafc; }
 QListWidget::item:hover { background: #1b2c4a; }
 QListWidget::item:selected { background: #1e3a6d; color: #ffffff; }
-QMessageBox { background: #131d31; color: #f1f5f9; }
-QMessageBox QLabel { color: #f1f5f9; }
-QCalendarWidget QWidget { alternate-background-color: #17233a; background: #131d31; color: #f1f5f9; }
-QCalendarWidget QAbstractItemView:enabled { background: #0f172a; color: #f1f5f9; selection-background-color: #2563eb; selection-color: #ffffff; }
+QMessageBox { background: #131d31; color: #f8fafc; }
+QMessageBox QLabel { color: #f8fafc; }
+QCalendarWidget QWidget { alternate-background-color: #17233a; background: #131d31; color: #f8fafc; }
+QCalendarWidget QAbstractItemView:enabled { background: #0f172a; color: #f8fafc; selection-background-color: #2563eb; selection-color: #ffffff; }
 QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
 QScrollBar::handle:vertical { background: #334155; border-radius: 5px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: #475569; }
@@ -107,9 +107,10 @@ _BG_MAP = {
     "#dbeafe": "#1e3a6d",
     "#e8edf4": "#1e293b",
     "#e2e8f0": "#1e293b",
-    "#fffbeb": "#2a2210",
-    "#fef3c7": "#362b12",
-    "#fef08a": "#423414",
+    "#fffbeb": "#3a2e12",
+    "#fef9c3": "#3a2e12",
+    "#fef3c7": "#3d3014",
+    "#fef08a": "#4a3a16",
     "#fef2f2": "#2d161c",
     "#fee2e2": "#3b1820",
     "#ecfdf5": "#0f2b22",
@@ -131,21 +132,23 @@ _BORDER_MAP = {
 }
 
 _FG_MAP = {
-    "#0f172a": "#f1f5f9",
-    "#1e293b": "#e2e8f0",
+    "#0f172a": "#f8fafc",
+    "#1e293b": "#f1f5f9",
     "#14284b": "#93c5fd",
     "#0f2547": "#93c5fd",
     "#1e3a8a": "#93c5fd",
     "#1e40af": "#93c5fd",
     "#1d4ed8": "#60a5fa",
-    "#334155": "#cbd5e1",
+    "#0b5394": "#7dd3fc",
+    "#334155": "#e2e8f0",
     "#475569": "#cbd5e1",
-    "#64748b": "#94a3b8",
-    "#854d0e": "#fcd34d",
+    "#64748b": "#cbd5e1",
+    "#854d0e": "#fde047",
     "#92400e": "#fbbf24",
     "#b45309": "#fbbf24",
     "#065f46": "#6ee7b7",
     "#15803d": "#4ade80",
+    "#0f766e": "#5eead4",
     "#0369a1": "#38bdf8",
     "#b91c1c": "#f87171",
     "#c62828": "#f87171",
@@ -158,8 +161,9 @@ _CELL_BG_MAP = {
     "#dbeafe": "#1e3a6d",
     "#fef2f2": "#2f171d",
     "#fee2e2": "#3b1820",
-    "#fffbeb": "#2c2310",
-    "#fef3c7": "#362b12",
+    "#fffbeb": "#3a2e12",
+    "#fef9c3": "#3a2e12",
+    "#fef3c7": "#3d3014",
     "#ecfdf5": "#102d24",
     "#dcfce7": "#123426",
     "#e2e8f0": "#1e293b",
@@ -174,6 +178,20 @@ _PROP_RE = re.compile(
 
 def is_dark() -> bool:
     return _DARK_ENABLED
+
+
+def adapt_fg(color: str) -> str:
+    """يحوّل لون نص داكن إلى لون ساطع واضح في الوضع الليلي (ويتركه كما هو في النهاري)."""
+    if not _DARK_ENABLED or not color:
+        return color
+    return _FG_MAP.get(color.strip().lower(), color)
+
+
+def adapt_bg(color: str) -> str:
+    """يحوّل لون خلفية فاتح إلى لون داكن متناسق في الوضع الليلي (ويتركه كما هو في النهاري)."""
+    if not _DARK_ENABLED or not color:
+        return color
+    return _CELL_BG_MAP.get(color.strip().lower(), _BG_MAP.get(color.strip().lower(), color))
 
 
 def _map_qss_color(prop: str, val: str) -> str:
@@ -200,8 +218,22 @@ def transform_inline_qss(qss: str) -> str:
     return _PROP_RE.sub(lambda m: f"{m.group('prop')}: {_map_qss_color(m.group('prop'), m.group('val'))}", qss)
 
 
+def _harmonize_item(it, dark: bool) -> None:
+    if it is None:
+        return
+    bg = it.background()
+    if bg.style() != 0 and bg.color().isValid():
+        hx = bg.color().name().lower()
+        if dark and hx in _CELL_BG_MAP:
+            it.setBackground(QBrush(QColor(_CELL_BG_MAP[hx])))
+    fg = it.foreground()
+    if fg.style() != 0 and fg.color().isValid():
+        hx = fg.color().name().lower()
+        if dark and hx in _FG_MAP:
+            it.setForeground(QBrush(QColor(_FG_MAP[hx])))
+
+
 def _harmonize_widget(w: QWidget, dark: bool) -> None:
-    # تجنّب لمس النوافذ ذات التصميم الداكن الثابت مثل طبقة القفل أو الشريط الجانبي الداكن أصلًا
     if w.objectName() in ("lockOverlay", "brandBox", "sidebarBox", "sidebar"):
         return
     cur = w.styleSheet()
@@ -218,7 +250,6 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
         if orig is not None and cur != orig:
             w.setStyleSheet(orig)
 
-    # تكييف RichText HTML في QLabel
     if isinstance(w, QLabel):
         txt = w.text()
         orig_html = w.property("_light_html")
@@ -234,28 +265,13 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
             if orig_html is not None and txt != orig_html:
                 w.setText(orig_html)
 
-    # تكييف خلفيات عناصر QListWidget و QTableWidget الملوّنة برمجيًا
     if isinstance(w, QListWidget) and w.objectName() != "sidebar":
         for i in range(w.count()):
-            it = w.item(i)
-            if it is None:
-                continue
-            bg = it.background()
-            if bg.style() != 0 and bg.color().isValid():
-                hx = bg.color().name().lower()
-                if dark and hx in _CELL_BG_MAP:
-                    it.setBackground(QBrush(QColor(_CELL_BG_MAP[hx])))
+            _harmonize_item(w.item(i), dark)
     elif isinstance(w, QTableWidget):
         for r in range(w.rowCount()):
             for c in range(w.columnCount()):
-                it = w.item(r, c)
-                if it is None:
-                    continue
-                bg = it.background()
-                if bg.style() != 0 and bg.color().isValid():
-                    hx = bg.color().name().lower()
-                    if dark and hx in _CELL_BG_MAP:
-                        it.setBackground(QBrush(QColor(_CELL_BG_MAP[hx])))
+                _harmonize_item(w.item(r, c), dark)
 
 
 def retheme_widget_tree(root: QWidget, dark: bool) -> None:
@@ -280,22 +296,30 @@ def _apply_palette(app: QApplication, dark: bool) -> None:
     pal = app.style().standardPalette()
     if dark:
         pal.setColor(QPalette.ColorRole.Window, QColor("#0b1220"))
-        pal.setColor(QPalette.ColorRole.WindowText, QColor("#f1f5f9"))
+        pal.setColor(QPalette.ColorRole.WindowText, QColor("#f8fafc"))
         pal.setColor(QPalette.ColorRole.Base, QColor("#0f172a"))
         pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#17233a"))
         pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#0f172a"))
-        pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#f8fafc"))
-        pal.setColor(QPalette.ColorRole.Text, QColor("#f1f5f9"))
+        pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#ffffff"))
+        pal.setColor(QPalette.ColorRole.Text, QColor("#f8fafc"))
         pal.setColor(QPalette.ColorRole.Button, QColor("#1e293b"))
-        pal.setColor(QPalette.ColorRole.ButtonText, QColor("#f1f5f9"))
+        pal.setColor(QPalette.ColorRole.ButtonText, QColor("#f8fafc"))
         pal.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-        pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#64748b"))
+        pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#94a3b8"))
     app.setPalette(pal)
 
 
+def _theme_state_key() -> str:
+    """مفتاح مستقل لكل حساب مستخدم حتى يحتفظ كل أكونت بوضعه المفضّل (ليلي/نهاري)."""
+    from . import security
+    me = security.current()
+    uname = (me.username if me and me.username else "").strip().lower()
+    return f"theme:{uname}" if uname else "theme"
+
+
 def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
-    """تبديل الوضع الليلي/النهاري فورًا على التطبيق بالكامل وحفظ تفضيل المستخدم."""
+    """تبديل الوضع الليلي/النهاري فورًا على التطبيق بالكامل وحفظ تفضيل الحساب الحالي."""
     global _DARK_ENABLED, _FILTER
     _DARK_ENABLED = bool(dark)
     from . import ui
@@ -313,14 +337,14 @@ def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
                 w.setStyleSheet(ui.STYLE)
             retheme_widget_tree(w, _DARK_ENABLED)
     try:
-        ui._state_set("ui", "theme", "dark" if _DARK_ENABLED else "light")
+        ui._state_set("ui", _theme_state_key(), "dark" if _DARK_ENABLED else "light")
     except Exception:
         pass
     return _DARK_ENABLED
 
 
 def load_saved_theme(app: QApplication | None = None) -> bool:
-    """استعادة الوضع المحفوظ (ليلي/نهاري) للمستخدم عند تشغيل البرنامج."""
+    """استعادة الوضع المحفوظ (ليلي/نهاري) للحساب الحالي عند تشغيل البرنامج."""
     from . import ui
-    saved = str(ui._state_get("ui", "theme", "light") or "light").strip().lower()
+    saved = str(ui._state_get("ui", _theme_state_key(), "light") or "light").strip().lower()
     return set_dark_mode(saved == "dark", app=app)

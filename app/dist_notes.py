@@ -453,13 +453,21 @@ def acknowledge_note(note_id: int, comment: str = "") -> dict:
             "الأهداف المؤكَّدة": confirmed, "المؤكِّد": actor_name,
             "مرسل الملاحظة": note.created_by or "",
         }
-        if clean_comment:
-            audit_det["التعليق"] = clean_comment[:200]
         s.add(AuditLog(
             timestamp=now, user_id=user.id, username=user.username,
             action="dist_note_ack", entity=note.kind, entity_id=note.record_id,
             details=json.dumps(audit_det, ensure_ascii=False),
         ))
+        if clean_comment:
+            s.add(AuditLog(
+                timestamp=now, user_id=user.id, username=user.username,
+                action="dist_note_comment", entity=note.kind, entity_id=note.record_id,
+                details=json.dumps({
+                    "رقم الملاحظة": note.id, "النسخة": note.version,
+                    "المؤكِّد": actor_name, "مرسل الملاحظة": note.created_by or "",
+                    "التعليق": clean_comment[:300],
+                }, ensure_ascii=False),
+            ))
         return {"confirmed": confirmed, "already": False, "actor": actor_name, "comment": clean_comment}
 
 

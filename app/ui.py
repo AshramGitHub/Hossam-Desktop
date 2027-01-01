@@ -540,7 +540,8 @@ class LookupPicker(QWidget):
 
 def color_item(item: QTableWidgetItem, color: str | None, bold: bool = True) -> None:
     if color:
-        item.setForeground(QBrush(QColor(color)))
+        from . import theme
+        item.setForeground(QBrush(QColor(theme.adapt_fg(color))))
         font = QFont(); font.setBold(bold); item.setFont(font)
 
 
@@ -3493,9 +3494,15 @@ class ListPage(QWidget):
         for c in (self.ATTACH_COL, self.LINK_COL):
             color_item(t.item(i, c), "#1d4ed8")
         if marks:
+            from . import theme
             color_item(t.item(i, self.FAV_COL), "#b45309")
+            fav_bg = QColor("#3a2e12") if theme.is_dark() else QColor("#fffbeb")
             for c in ("number", "title"):
-                t.item(i, self.col[c]).setBackground(QColor("#fffbeb"))        # علامة واضحة في الصف نفسه
+                cell = t.item(i, self.col[c])
+                if cell is not None:
+                    cell.setBackground(fav_bg)        # علامة واضحة في الصف نفسه متناسقة مع النهاري والليلي
+                    if theme.is_dark():
+                        cell.setForeground(QBrush(QColor("#fef08a")))
         if incoming:
             color_item(t.item(i, self.PRESENT_COL), "#1d4ed8")
             color_item(t.item(i, self.RESP_COL), resp_color)
@@ -5165,17 +5172,16 @@ class MainWindow(QMainWindow):
         )
         self.account_warn.setVisible(False)
         self.account_warnings: list[str] = []
-        self.btn_theme_top = make_button("🌙  ليلي", self._toggle_theme, "gray")
+        self.btn_theme_top = make_button("🌙", self._toggle_theme, "gray")
         self.btn_theme_top.setToolTip("التبديل بين الوضع الليلي (Night Mode) والوضع النهاري")
-        self.btn_theme_top.setFixedHeight(32)
-        self.btn_theme_top.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.btn_online = make_button("🟢 المتصلون 1", self._show_online_popup, "gray")
+        self.btn_theme_top.setFixedSize(36, 32)
+        self.btn_online = make_button("🟢 1", self._show_online_popup, "gray")
         self.btn_online.setToolTip("الحسابات المتصلة الآن على البرنامج (اضغط أو قف للعرض)")
         self.btn_online.setFixedHeight(32)
         self.btn_online.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_online.setStyleSheet(
             "QPushButton { background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; "
-            "border-radius: 8px; padding: 2px 9px; font-weight: bold; font-size: 12px; }"
+            "border-radius: 8px; padding: 2px 8px; font-weight: bold; font-size: 12px; }"
             "QPushButton:hover { background: #d1fae5; }"
         )
         self.btn_refresh_top = make_button("🔄  تحديث", self.refresh_all, "gray")
@@ -5518,7 +5524,7 @@ class MainWindow(QMainWindow):
         except Exception:
             sessions = []
         cnt = len(sessions)
-        self.btn_online.setText(f"🟢 المتصلون {cnt}")
+        self.btn_online.setText(f"🟢 {cnt}")
         if sessions:
             lines = ["المتصلون الآن على البرنامج:"]
             for s in sessions:
@@ -5532,7 +5538,7 @@ class MainWindow(QMainWindow):
         return sessions
 
     def _sync_theme_button(self, dark: bool) -> None:
-        self.btn_theme_top.setText("☀️  نهاري" if dark else "🌙  ليلي")
+        self.btn_theme_top.setText("☀️" if dark else "🌙")
 
     @safe
     def _toggle_theme(self) -> None:
