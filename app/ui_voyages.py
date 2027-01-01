@@ -258,7 +258,8 @@ class VoyageMembersDialog(QDialog):
                 header = QListWidgetItem(f"▪ {branches.get(p.branch_id, 'بدون فرع')}")
                 header.setFlags(Qt.ItemFlag.ItemIsEnabled)                                    # عنوان مجموعة بسيط (لا يُحدَّد)
                 f = header.font(); f.setBold(True); header.setFont(f)
-                header.setBackground(QColor("#e2e8f0")); header.setForeground(QColor("#334155"))
+                from . import theme as _thm
+                header.setBackground(QColor(_thm.adapt_bg("#e2e8f0"))); header.setForeground(QColor(_thm.adapt_fg("#334155")))
                 self.list.addItem(header)
                 members = []; self._headers.append((header, members)); last = p.branch_id
             cat = p.crew_category or "other"

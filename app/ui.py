@@ -1280,7 +1280,8 @@ class MultiSelectDialog(QDialog):
                 header = QListWidgetItem(f"▪ {group or 'بدون فرع'}")
                 header.setFlags(Qt.ItemFlag.ItemIsEnabled)                        # عنوان بسيط: لا يُحدَّد ولا يُختار
                 f = header.font(); f.setBold(True); header.setFont(f)
-                header.setBackground(QBrush(QColor("#e2e8f0"))); header.setForeground(QBrush(QColor("#334155")))
+                from . import theme as _thm
+                header.setBackground(QBrush(QColor(_thm.adapt_bg("#e2e8f0")))); header.setForeground(QBrush(QColor(_thm.adapt_fg("#334155"))))
                 self.list.addItem(header)
                 members = []
                 self._headers.append((header, members))
@@ -4687,16 +4688,20 @@ class BackupPage(QWidget):
             for i, x in enumerate(rows):
                 st_txt = "✅ سليم" if x["status"] == "ok" else "🌐 رابط" if x["status"] == "url" else "❌ مفقود"
                 vals = [x["unit"], x["number"], x["title"], x["file_name"], x["mode"], st_txt, x["resolved"]]
-                bg = QColor("#fef2f2") if x["status"] == "broken" else QColor("#fffbeb") if x.get("external") else QColor("#f0fdf4") if x["status"] == "ok" else None
+                from . import theme as _thm
+                bg_hex = "#fef2f2" if x["status"] == "broken" else "#fffbeb" if x.get("external") else "#f0fdf4" if x["status"] == "ok" else None
+                bg = QColor(_thm.adapt_bg(bg_hex)) if bg_hex else None
                 tip = f"العنوان: {x['title']}\nالمسار المخزّن: {x['stored']}\nالمسار المحسوب: {x['resolved']}"
                 for j, v in enumerate(vals):
                     it = ui_table.make_item(v, ui_table.sort_key_text(v), user_data=i if j == 0 else None)
                     if bg is not None:
                         it.setBackground(bg)
+                        if _thm.is_dark():
+                            it.setData(_thm._ROLE_ORIG_BG, bg_hex)
                     if j == 5 and x["status"] == "broken":
-                        it.setForeground(QColor("#b91c1c"))
+                        it.setForeground(QColor(_thm.adapt_fg("#b91c1c")))
                     elif j == 5 and x["status"] == "ok":
-                        it.setForeground(QColor("#15803d"))
+                        it.setForeground(QColor(_thm.adapt_fg("#15803d")))
                     if j in (2, 3, 6):
                         it.setToolTip(tip)
                     self.att_table.setItem(i, j, it)

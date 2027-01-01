@@ -1272,7 +1272,12 @@ class NotificationsPage(QWidget):
             "seen": sum(1 for n in all_items if not n["unread"]),
             "all": len(all_items),
         })
+        from . import theme
+        dark = theme.is_dark()
+        unread_bg = QColor(theme.adapt_bg("#eff6ff"))
+        unread_fg = QColor("#f8fafc" if dark else "#0f172a")
         bold = QFont(); bold.setBold(True)
+        has_unread = False
         with self._table_ctrl.populating():
             self.table.setRowCount(len(self.items))
             for i, n in enumerate(self.items):
@@ -1286,10 +1291,17 @@ class NotificationsPage(QWidget):
                     cell = ui_table.make_item(v, sk, Qt.AlignmentFlag.AlignCenter if j == 0 else None,
                                               user_data=i if j == 0 else None)
                     if n["unread"]:
-                        cell.setFont(bold); cell.setBackground(QColor("#eff6ff"))
+                        has_unread = True
+                        cell.setFont(bold)
+                        cell.setBackground(unread_bg)
+                        cell.setForeground(unread_fg)
+                        if dark:
+                            cell.setData(theme._ROLE_ORIG_BG, "#eff6ff")
+                            cell.setData(theme._ROLE_ORIG_FG, "#0f172a")
                     if j == 1:
                         cell.setToolTip(rich_tip_text(v))
                     self.table.setItem(i, j, cell)
+        self.table.setProperty("_has_dark_cells", bool(dark and has_unread))
         self.unread_changed.emit()
 
     def _selected_item(self) -> dict | None:
