@@ -942,13 +942,14 @@ class PendingPage(QWidget):
     def _visit_summary_card(self, v: dict) -> QFrame:
         """بطاقة خفيفة وسريعة للزيارة داخل تبويب «الكل» دون بناء صفحة VisitsPage كاملة في الخلفية."""
         from .ui_distribution import pill, style_pcard
-        st = v["state"]
-        card = QFrame(); style_pcard(card, st["color"])
+        st = v.get("state") or {}
+        st_color = status_style.RED if st.get("key") == "needs_report" else "#6d28d9"
+        card = QFrame(); style_pcard(card, st_color)
         lay = QVBoxLayout(card); lay.setContentsMargins(12, 8, 12, 8); lay.setSpacing(4)
         head = QHBoxLayout(); head.setSpacing(8)
         title = QLabel(f"{v.get('company_name') or 'زيارة'} — {v.get('subject') or ''}")
         title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;"); title.setWordWrap(True)
-        head.addWidget(title, 1); head.addWidget(pill(st["label"], st["color"]))
+        head.addWidget(title, 1); head.addWidget(pill(st.get("label") or "تحتاج تقريرًا", st_color))
         sub = QLabel(f"📅 من {fmt(v.get('start_date'))} إلى {fmt(v.get('end_date'))}   •   المسؤول: {v.get('responsible_name') or '—'}")
         sub.setObjectName("pageSub")
         foot = QHBoxLayout(); foot.addStretch()
@@ -966,13 +967,14 @@ class PendingPage(QWidget):
     def _voyage_summary_card(self, d: dict) -> QFrame:
         """بطاقة خفيفة وسريعة لطلعة الإبحار داخل تبويب «الكل» دون بناء صفحة VoyagesPage كاملة في الخلفية."""
         from .ui_distribution import pill, style_pcard
-        st = d["state"]
-        card = QFrame(); style_pcard(card, st["color"])
+        st = d.get("state") or {}
+        st_color = status_style.RED if st.get("key") == "needs_completion" else "#0f766e"
+        card = QFrame(); style_pcard(card, st_color)
         lay = QVBoxLayout(card); lay.setContentsMargins(12, 8, 12, 8); lay.setSpacing(4)
         head = QHBoxLayout(); head.setSpacing(8)
-        title = QLabel(f"⚓ {d.get('name') or d.get('title') or 'طلعة إبحار'}" + (f" — {d.get('subject')}" if d.get("subject") else ""))
+        title = QLabel(f"⚓ {d.get('name') or d.get('title') or 'طلعة إبحار'}" + (f" — {d.get('subject') or d.get('topic')}" if (d.get("subject") or d.get("topic")) else ""))
         title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;"); title.setWordWrap(True)
-        head.addWidget(title, 1); head.addWidget(pill(st["label"], st["color"]))
+        head.addWidget(title, 1); head.addWidget(pill(st.get("label") or "تحتاج استكمال", st_color))
         missing = "، ".join(d.get("missing") or [])
         sub = QLabel((f"⚠ الناقص: {missing}   •   " if missing else "") + f"البداية: {fmt_dt(d.get('start_at'))} — النهاية: {fmt_dt(d.get('end_at'))}")
         sub.setObjectName("pageSub"); sub.setWordWrap(True)

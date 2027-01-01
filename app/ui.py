@@ -377,6 +377,10 @@ def info(parent, text: str) -> None:
     QMessageBox.information(parent, "تنبيه", text)
 
 
+def warn(parent, text: str) -> None:
+    QMessageBox.warning(parent, "تنبيه", text)
+
+
 def fmt(d: date | None) -> str:
     return d.strftime("%d/%m/%Y") if d else ""
 

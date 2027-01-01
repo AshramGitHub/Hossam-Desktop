@@ -79,6 +79,8 @@
 
 - تسريع فتح «مركز المتابعة» (`PendingPage` في `app/ui_dashboard.py`): إلغاء بناء صفحتي `VisitsPage` و`VoyagesPage` الكاملتين في الخلفية وإلغاء استعلام `list_voyages(with_links=True)` الثقيل عند فتح تبويب «الكل»، واستبدالهما ببطاقات ملخصة خفيفة (`_visit_summary_card` و`_voyage_summary_card`) مع تكييف بطاقات الوضع الليلي في دفعة واحدة صامتة قبل الرسم (العودة للمركز في ~`28ms`).
 
+- إصلاح رسالتي الخطأ غير المتوقع (`app/ui.py` و`app/ui_dashboard.py`): (1) تعريف دالة التنبيه `warn(parent, text)` في `app/ui.py` لتظهر رسالة «يجب تحديد مستلمين في التوزيع الإلكتروني...» بوضوح عند إضافة مكاتبة/إشارة بدون توزيع بدل `NameError`؛ (2) إصلاح `KeyError: 'color'` داخل `_visit_summary_card` و`_voyage_summary_card` في `PendingPage` باشتقاق لون الشارة من `state["key"]`.
+
 
 
 
