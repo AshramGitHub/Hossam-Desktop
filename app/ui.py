@@ -5479,6 +5479,12 @@ class MainWindow(QMainWindow):
             with perf.measure("عدّاد التوزيعات المتأخرة"):
                 from . import distribution
                 counts["التوزيعات الإلكترونية"] = distribution.late_count()
+            with perf.measure("عدّاد متأخرات مركز المتابعة"):
+                from . import dist_notes as _dn, visits as _vs
+                _pres, _resp = reports.follow_up(reports.Filters(scoped=True), honor_view_as=False)
+                _notes_pend = _dn.followup_notes("pending", honor_view_as=False)["counts"].get("pending", 0)
+                _visits_late = len(_vs.summary(scoped=True)["needs_report"])
+                counts["مركز المتابعة"] = len(_pres) + len(_resp) + _notes_pend + _visits_late
             with perf.measure("عدّاد الإشعارات"):
                 counts["الإشعارات"] = sv.notification_count()
             self._side_counts = counts

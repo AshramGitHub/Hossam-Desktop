@@ -1873,8 +1873,8 @@ def unmark_seen(record_id: int, kind: str = "correspondence") -> None:
 
 
 # ---------------------------------------------------------------- الإشعارات
-_NOTIFY_BASIC = ("create", "dist_note_ack")
-_NOTIFY_ADMIN = ("create", "update", "distribution_confirm", "dist_note_ack", "dist_note_edit",
+_NOTIFY_BASIC = ("create", "dist_note_add", "dist_note_ack")
+_NOTIFY_ADMIN = ("create", "update", "distribution_confirm", "dist_note_add", "dist_note_ack", "dist_note_edit",
                  "present_complete", "response_complete", "seen")
 _NOTIFY = _NOTIFY_BASIC
 NOTIFY_RETENTION_DAYS = 30                  # المقروء الأقدم من ذلك يُحذف تلقائيًا
@@ -1928,15 +1928,14 @@ def _open_work_map(s, kind: str, recs: dict) -> dict[int, tuple[bool, bool]]:
 
 def _visible_events(s, me, after: int | None = None, limit: int | None = None) -> list[tuple]:
     """الإشعارات السارية بعد فلترة المحذوف.
-    - الحساب العادي: السجلات الجديدة في نطاقه + تأكيد/تعليق على ملاحظة أرسلها + الزيارات والطلعات.
-    - القائد ومدير النظام: كل الأحداث التشغيلية (جديد، تعديل، تأكيد توزيع، تأكيد/تعليق ملاحظة، تعديل ملاحظة، عرض، رد، Seen، زيارات، طلعات)."""
+    - الحساب العادي: السجلات الجديدة في نطاقه + ملاحظة توزيع جديدة تخصه + تأكيد/تعليق على ملاحظة أرسلها + الزيارات والطلعات.
+    - القائد ومدير النظام: كل الأحداث التشغيلية (جديد، تعديل، تأكيد توزيع، إضافة/تأكيد/تعديل ملاحظة، عرض، رد، Seen، زيارات، طلعات)."""
     is_priv = _is_notif_privileged(s, me)
     q = _notification_query(me.id, me.username, after, is_privileged=is_priv).order_by(AuditLog.id.desc()).limit(600)
     events, seen_keys = [], set()
     for a in s.scalars(q).all():
         if not a.entity_id:
             continue
-        # للأحداث المتعددة (تأكيد توزيع، تأكيد/تعليق ملاحظة، تعديل، عرض، رد) نحتفظ بكل حدث برقم a.id حتى لا يطغى حدث على آخر
         if a.action in ("create", "seen", *_VISIT_NOTICES, *_VOYAGE_NOTICES):
             key = (a.entity, a.entity_id, a.action)
         else:
@@ -1970,6 +1969,8 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
     out: list[tuple] = []
     from . import viewscope
     related = None if is_priv else viewscope.related_records(s, me)
+    me_user = s.get(User, me.id)
+    my_acc_scope = viewscope.account_scope(s, me_user) if (not is_priv and me_user is not None and me_user.is_active) else frozenset()
     for a in events:
         if a.entity in ("visit", "voyage"):
             rec = (visit_rel if a.entity == "visit" else voyage_rel).get(a.id)
@@ -1979,7 +1980,20 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
             rec = recs.get(a.entity, {}).get(a.entity_id)
             if rec is None:
                 continue
-            if a.action == "dist_note_ack":
+            if a.action == "dist_note_add":
+                if not is_priv:
+                    try:
+                        det = json.loads(a.details) if a.details else {}
+                    except ValueError:
+                        det = {}
+                    tgts = {(str(pair[0]), int(pair[1])) for pair in (det.get("الأهداف") or []) if isinstance(pair, (list, tuple)) and len(pair) == 2}
+                    if not (tgts & my_acc_scope):
+                        continue
+                out.append((a, rec))
+                if limit and len(out) >= limit:
+                    break
+                continue
+            elif a.action == "dist_note_ack":
                 try:
                     det = json.loads(a.details) if a.details else {}
                 except ValueError:
@@ -2054,7 +2068,12 @@ def notifications(limit: int = 100) -> list[dict]:
         if vo_events:
             from . import voyages
             vo_dicts = {d["id"]: d for d in voyages.voyage_dicts(s, [rec for _a, rec in vo_events])}
-        user_names = {u.username: (u.full_name or u.username) for u in s.scalars(select(User)).all()}
+        all_users = list(s.scalars(select(User)).all())
+        pmap = {p.id: p.label for p in s.scalars(select(Person)).all()}
+        user_names = {
+            u.username: (pmap.get(u.person_id) if u.person_id and u.person_id in pmap else None) or u.full_name or u.username
+            for u in all_users
+        }
         for a, rec in events:
             if a.entity == "voyage":
                 icon, kind_, text = voyages.notice_view(vo_dicts[rec.id])
@@ -2076,15 +2095,19 @@ def notifications(limit: int = 100) -> list[dict]:
                 d = {}
             if a.action == "create":
                 icon, kind_ = "🆕", "new"
-                text = f"{one} {rec.type} جديدة رقم {rec.number}: {rec.title}"
+                text = f"أضاف {actor_lbl} {one} {rec.type} جديدة رقم {rec.number}: {rec.title}"
             elif a.action == "update":
                 icon, kind_ = "✏️", "updated"
-                text = f"تم تعديل {one} رقم {rec.number}: {rec.title} (بواسطة {actor_lbl})"
+                text = f"عدّل {actor_lbl} {one} رقم {rec.number}: {rec.title}"
             elif a.action == "distribution_confirm":
                 icon, kind_ = "✅", "dist_confirm"
                 who_conf = d.get("أكّد") or actor_lbl
                 tgt = next((f"{k}: {v}" for k, v in d.items() if k in ("فرع", "قسم", "ضابط", "الفرع", "القسم", "الضابط", "عمل إضافي")), "")
-                text = f"أكّد {who_conf} الاطلاع على {one} رقم {rec.number}" + (f" ({tgt})" if tgt else "")
+                text = f"أكّد {who_conf} الاطلاع على التوزيع الإلكتروني لـ {one} رقم {rec.number}" + (f" ({tgt})" if tgt else "")
+            elif a.action == "dist_note_add":
+                icon, kind_ = "📝", "note_add"
+                ntxt = (d.get("الملاحظة") or "").strip()
+                text = f"أضاف {actor_lbl} ملاحظة توزيع تخصك على {one} رقم {rec.number}" + (f": «{ntxt}»" if ntxt else "")
             elif a.action == "dist_note_ack":
                 who_conf = d.get("المؤكِّد") or actor_lbl
                 cm = (d.get("التعليق") or "").strip()
@@ -2096,11 +2119,11 @@ def notifications(limit: int = 100) -> list[dict]:
                     text = f"أكّد {who_conf} الاطلاع والفهم على الملاحظة ({one} رقم {rec.number})"
             elif a.action == "dist_note_edit":
                 icon, kind_ = "📝", "note_edit"
-                text = f"تم تعديل ملاحظة توزيع على {one} رقم {rec.number} (بواسطة {actor_lbl})"
+                text = f"عدّل {actor_lbl} ملاحظة توزيع على {one} رقم {rec.number}"
             elif a.action == "present_complete":
                 icon, kind_ = "📋", "presented"
                 who = next((v for k, v in d.items() if k in ("الفرع", "القسم", "الضابط", "عمل إضافي")), "")
-                text = f"تم اعتماد العرض على {one} رقم {rec.number}" + (f" ({who})" if who else "")
+                text = f"اعتمد {actor_lbl} العرض على {one} رقم {rec.number}" + (f" ({who})" if who else "")
             elif a.action == "seen":
                 icon, kind_ = "👁", "seen"
                 text = f"{one} رقم {rec.number} شاهدها القائد (Seen by CO)"
@@ -2108,7 +2131,7 @@ def notifications(limit: int = 100) -> list[dict]:
                 icon, kind_ = "↩", "replied"
                 who = next((v for k, v in d.items() if k in ("الفرع", "القسم", "الضابط", "عمل إضافي")), "")
                 how = f"بالصادر {d['الصادر']}" if d.get("الصادر") else (f"بدون صادر ({d.get('بدون صادر', '')})" if d.get("بدون صادر") else "")
-                text = f"تم الرد على {one} رقم {rec.number}" + (f" من {who}" if who else "") + (f" {how}" if how else "")
+                text = f"سجّل {actor_lbl} الرد على {one} رقم {rec.number}" + (f" ({who})" if who else "") + (f" {how}" if how else "")
             out.append({"id": a.id, "kind": a.entity, "record_id": a.entity_id, "type": kind_, "icon": icon,
                         "text": text, "who": a.username, "when": a.timestamp,
                         "unread": a.id > read_id and a.id not in read})

@@ -132,15 +132,33 @@ def save_record_notes(s, kind: str, record_id: int, items: list[dict] | None, ac
                 ))
                 updated += 1
         else:
+            import json
+            from .database import AuditLog, User
             note = DistNote(
                 kind=kind, record_id=record_id, text=txt, version=1, is_edited=False,
                 created_by=actor_username, created_at=now,
             )
             s.add(note)
             s.flush()
+            target_pairs: list[list] = []
             for tt, ids in clean_t.items():
                 for tid in ids:
                     s.add(DistNoteTarget(note_id=note.id, target_type=tt, target_id=tid, assigned_at=now))
+                    target_pairs.append([tt, tid])
+            actor_u = s.scalars(select(User).where(User.username == actor_username)).first() if actor_username else None
+            s.add(AuditLog(
+                timestamp=now,
+                user_id=actor_u.id if actor_u is not None else None,
+                username=actor_username,
+                action="dist_note_add",
+                entity=kind,
+                entity_id=record_id,
+                details=json.dumps({
+                    "رقم الملاحظة": note.id,
+                    "الملاحظة": txt[:140],
+                    "الأهداف": target_pairs,
+                }, ensure_ascii=False),
+            ))
             added += 1
 
     for old_id, note in existing.items():
