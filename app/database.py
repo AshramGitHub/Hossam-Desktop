@@ -819,6 +819,7 @@ class DistNoteAck(Base):
     person_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     branch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
+    comment: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class DistNoteRevision(Base):

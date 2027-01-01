@@ -7,7 +7,7 @@ from datetime import timedelta
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-                               QProgressBar, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import dist_rules, distribution, security, services as sv, status_style, ui_table, workflow
 from .ui import (ActiveFiltersBar, DateRangeFilter, FlowLayout, SegmentBar, _combo, ask, color_item, fmt_dt, info, make_button, make_card, page_title, safe)
@@ -200,7 +200,8 @@ class DistributionGroupCard(QFrame):
                 tname = f"{html.escape(t['target_label'])}: {html.escape(t['target_name'])}"
                 if t["confirmed"]:
                     who = f" (أكّد: {html.escape(t['confirmed_by'])})" if t["confirmed_by"] else ""
-                    owner_parts.append(f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ {tname}{who}</span>')
+                    cm = f' <span style="color:#0369a1;font-weight:normal;">💬 «{html.escape(t["confirmed_comment"])}»</span>' if t.get("confirmed_comment") else ""
+                    owner_parts.append(f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ {tname}{who}</span>{cm}')
                 else:
                     col = LATE_RED if t["overdue"] else "#b45309"
                     ic = "⚠" if t["overdue"] else "⏳"
@@ -217,7 +218,11 @@ class DistributionGroupCard(QFrame):
             txt_lbl.setStyleSheet("background: transparent; border: none; color: #1e293b; font-size: 13px;")
             row.addWidget(txt_lbl, 1)
             if n.get("can_ack"):
-                btn_ack = make_button("✔  تأكيد الاطلاع والفهم", lambda _c=False, nid=n["id"]: self._ack_note(nid), "success")
+                btn_ack = make_button(
+                    "✔  تأكيد الاطلاع والفهم",
+                    lambda _c=False, nid=n["id"], nt=n["text"], sd=(n.get("created_by_display") or n.get("created_by") or ""): self._ack_note(nid, nt, sd),
+                    "success",
+                )
                 row.addWidget(btn_ack, 0, Qt.AlignmentFlag.AlignTop)
             if n.get("can_edit") and not self.view_as:
                 btn_ed = make_button("✏️ تعديل", lambda _c=False, nid=n["id"]: self._edit_note(nid), "gray")
@@ -234,10 +239,13 @@ class DistributionGroupCard(QFrame):
             QTimer.singleShot(0, self.on_change)
 
     @safe
-    def _ack_note(self, note_id: int) -> None:
+    def _ack_note(self, note_id: int, note_text: str = "", sender: str = "") -> None:
         from . import dist_notes as dn
         from .ui import toast
-        res = dn.acknowledge_note(note_id)
+        dlg = AckNoteDialog(self.window(), note_text, sender)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        res = dn.acknowledge_note(note_id, comment=dlg.comment)
         if res.get("already"):
             toast(self.window(), "تم تأكيد الاطلاع والفهم على هذه الملاحظة مسبقًا", "info")
         else:
@@ -707,7 +715,8 @@ class DistNotesFollowupPanel(QWidget):
                     tname = f"{html.escape(t['target_label'])}: {html.escape(t['target_name'])}"
                     if t["confirmed"]:
                         who = f" (أكّد: {html.escape(t['confirmed_by'])} — {fmt_dt(t['confirmed_at'])})" if t["confirmed_by"] else ""
-                        t_parts.append(f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ {tname}{who}</span>')
+                        cm = f' <span style="color:#0369a1;font-weight:normal;">💬 «{html.escape(t["confirmed_comment"])}»</span>' if t.get("confirmed_comment") else ""
+                        t_parts.append(f'<span style="color:{status_style.GREEN};font-weight:bold;">✔ {tname}{who}</span>{cm}')
                     else:
                         col = LATE_RED if t["overdue"] else "#b45309"
                         ic = "⚠" if t["overdue"] else "⏳"
@@ -726,7 +735,11 @@ class DistNotesFollowupPanel(QWidget):
                 hline.addWidget(txt_lbl, 1)
 
                 if n.get("can_ack"):
-                    hline.addWidget(make_button("✔  تأكيد الاطلاع والفهم", lambda _c=False, nid=n["id"]: self._ack_note(nid), "success"), 0, Qt.AlignmentFlag.AlignTop)
+                    hline.addWidget(make_button(
+                        "✔  تأكيد الاطلاع والفهم",
+                        lambda _c=False, nid=n["id"], nt=n["text"], sd=(n.get("created_by_display") or n.get("created_by") or ""): self._ack_note(nid, nt, sd),
+                        "success",
+                    ), 0, Qt.AlignmentFlag.AlignTop)
                 if n.get("can_edit"):
                     hline.addWidget(make_button("✏️ تعديل", lambda _c=False, nid=n["id"]: self._edit_note(nid), "gray"), 0, Qt.AlignmentFlag.AlignTop)
                 btn_h = make_button("📜 السجل", lambda _c=False, nid=n["id"]: self._open_history(nid), "gray")
@@ -743,10 +756,13 @@ class DistNotesFollowupPanel(QWidget):
         open_record_attachments(self.window(), record_id, kind)
 
     @safe
-    def _ack_note(self, note_id: int) -> None:
+    def _ack_note(self, note_id: int, note_text: str = "", sender: str = "") -> None:
         from . import dist_notes as dn
         from .ui import toast
-        res = dn.acknowledge_note(note_id)
+        dlg = AckNoteDialog(self.window(), note_text, sender)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        res = dn.acknowledge_note(note_id, comment=dlg.comment)
         toast(self.window(), f"تم تأكيد الاطلاع والفهم على الملاحظة ({res.get('actor', '')})")
         self.refresh()
         self._on_change()
@@ -881,17 +897,57 @@ class DistNoteHistoryDialog(QDialog):
 
         h2 = QLabel(f"سجل تأكيدات الاطلاع والفهم التاريخي ({len(data['acks'])})"); h2.setObjectName("sectionTitle")
         lay.addWidget(h2)
-        ack_tbl = QTableWidget(len(data["acks"]), 4)
-        ack_tbl.setHorizontalHeaderLabels(["النسخة", "المستلم (الهدف)", "الحساب المؤكِّد", "وقت التأكيد"])
+        ack_tbl = QTableWidget(len(data["acks"]), 5)
+        ack_tbl.setHorizontalHeaderLabels(["النسخة", "المستلم (الهدف)", "الحساب المؤكِّد", "وقت التأكيد", "تعليق المستلم"])
         ack_tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         ack_tbl.verticalHeader().setVisible(False)
         for i, a in enumerate(data["acks"]):
-            for c, v in enumerate([f"v{a['version']}", f"{a['target_label']}: {a['target_name']}", a["actor_name"], fmt_dt(a["at"])]):
+            for c, v in enumerate([f"v{a['version']}", f"{a['target_label']}: {a['target_name']}", a["actor_name"], fmt_dt(a["at"]), a.get("comment") or "—"]):
                 ack_tbl.setItem(i, c, QTableWidgetItem(v))
         ack_tbl.horizontalHeader().setStretchLastSection(True)
         lay.addWidget(ack_tbl, 1)
 
         row = QHBoxLayout(); row.addStretch(); row.addWidget(make_button("إغلاق", self.accept, "gray"))
         lay.addLayout(row)
+
+
+class AckNoteDialog(QDialog):
+    """نافذة تأكيد الاطلاع والفهم على ملاحظة توزيع إلكتروني مع إمكانية إضافة تعليق اختياري للمُرسِل."""
+
+    def __init__(self, parent, note_text: str = "", sender: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle("تأكيد الاطلاع والفهم")
+        self.resize(500, 290)
+        self.comment: str = ""
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+        lay.addWidget(page_title("✔  تأكيد الاطلاع والفهم على الملاحظة"))
+        if note_text:
+            box = QLabel(f"الملاحظة: {note_text}" + (f"\nالمُرسِل: {sender}" if sender else ""))
+            box.setWordWrap(True)
+            box.setStyleSheet("background: #fffbeb; border: 1px solid #fcd34d; border-radius: 7px; padding: 8px 10px; color: #1e293b;")
+            lay.addWidget(box)
+
+        lbl = QLabel("تعليق أو رد اختياري لمُرسِل الملاحظة (يمكن تركه فارغًا):")
+        lbl.setObjectName("fieldLabel")
+        self.txt = QPlainTextEdit()
+        self.txt.setPlaceholderText("اكتب تعليقك أو ردك هنا إن وجد...")
+        self.txt.setFixedHeight(85)
+        lay.addWidget(lbl)
+        lay.addWidget(self.txt)
+
+        row = QHBoxLayout()
+        btn_ok = make_button("✔  تأكيد الاطلاع والفهم", self._confirm, "success")
+        btn_ok.setDefault(True)
+        row.addWidget(btn_ok)
+        row.addWidget(make_button("إلغاء", self.reject, "gray"))
+        row.addStretch()
+        lay.addLayout(row)
+
+    def _confirm(self) -> None:
+        self.comment = self.txt.toPlainText().strip()
+        self.accept()
+
 
 

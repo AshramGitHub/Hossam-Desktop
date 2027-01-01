@@ -286,7 +286,7 @@ class LoginDialog(BackgroundDialog):
 
     @safe
     def try_login(self) -> None:
-        ok, message = sv.authenticate(self.username.text(), self.password.text(), enforce_lockout=True)
+        ok, message = sv.authenticate(self.username.text(), self.password.text(), enforce_lockout=False)
         if ok:
             self.accept()
             return

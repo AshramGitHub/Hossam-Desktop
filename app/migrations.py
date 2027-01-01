@@ -11,7 +11,7 @@ from .security import AppError
 
 log = logging.getLogger(__name__)
 
-LATEST = 33
+LATEST = 34
 
 # رقم النسخة -> أوامر الترحيل (كلها IF NOT EXISTS حتى لا تضر لو تكررت)
 # سجل أحداث التوزيع الإلكتروني للإضافة فقط: يمنع تعديل أي حدث بعد تسجيله (لا تزوير لمن أكد أو متى). يُنشأ هنا وعند إنشاء الجدول لأول مرة.
@@ -516,6 +516,10 @@ STEPS: dict[int, list[str]] = {
             created_at DATETIME NOT NULL
         )""",
         "CREATE INDEX IF NOT EXISTS ix_visit_entities_name ON visit_entities (name)",
+    ],
+    34: [
+        # تعليق/رد اختياري من المستلم عند تأكيد الاطلاع والفهم على ملاحظة التوزيع الإلكتروني
+        "ALTER TABLE dist_note_acks ADD COLUMN comment TEXT NOT NULL DEFAULT ''",
     ],
 }
 

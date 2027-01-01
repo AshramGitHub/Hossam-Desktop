@@ -319,6 +319,7 @@ def _build_note_views(s, notes: list[DistNote], me, *, honor_view_as: bool = Fal
                 "confirmed_by": (ack.actor_name or ack.username) if ack else "",
                 "confirmed_username": ack.username if ack else "",
                 "confirmed_at": ack.at if ack else None,
+                "confirmed_comment": (getattr(ack, "comment", "") or "") if ack else "",
                 "overdue": is_late,
                 "mine": is_mine,
             })
@@ -372,8 +373,8 @@ def visible_notes_for_record(kind: str, record_id: int, honor_view_as: bool = Fa
         return _build_note_views(s, notes, me, honor_view_as=honor_view_as)
 
 
-def acknowledge_note(note_id: int) -> dict:
-    """تأكيد الاطلاع والفهم على ملاحظة توزيع إلكتروني (للنسخة الحالية).
+def acknowledge_note(note_id: int, comment: str = "") -> dict:
+    """تأكيد الاطلاع والفهم على ملاحظة توزيع إلكتروني (للنسخة الحالية) مع إمكانية إضافة تعليق اختياري للمُرسِل.
     تأكيد حساب واحد تابع للفرع أو القسم أو العمل الإضافي يكفي لتأكيد المجموعة كلها مع حفظ الحساب الفعلي المؤكِّد فقط."""
     from . import viewscope
     from .database import AuditLog, User
@@ -381,6 +382,7 @@ def acknowledge_note(note_id: int) -> dict:
 
     me = require("view")
     now = clock.now()
+    clean_comment = str(comment or "").strip()
     with Session() as s, s.begin():
         user = s.get(User, me.id)
         if user is None or not user.is_active:
@@ -421,19 +423,23 @@ def acknowledge_note(note_id: int) -> dict:
                 person_id=user.person_id,
                 branch_id=user.branch_id,
                 at=now,
+                comment=clean_comment,
             ))
             confirmed += 1
         if confirmed == 0:
-            return {"confirmed": 0, "already": True, "actor": actor_name}
+            return {"confirmed": 0, "already": True, "actor": actor_name, "comment": clean_comment}
+        audit_det = {
+            "رقم الملاحظة": note.id, "النسخة": note.version,
+            "الأهداف المؤكَّدة": confirmed, "المؤكِّد": actor_name,
+        }
+        if clean_comment:
+            audit_det["التعليق"] = clean_comment[:200]
         s.add(AuditLog(
             timestamp=now, user_id=user.id, username=user.username,
             action="dist_note_ack", entity=note.kind, entity_id=note.record_id,
-            details=json.dumps({
-                "رقم الملاحظة": note.id, "النسخة": note.version,
-                "الأهداف المؤكَّدة": confirmed, "المؤكِّد": actor_name,
-            }, ensure_ascii=False),
+            details=json.dumps(audit_det, ensure_ascii=False),
         ))
-        return {"confirmed": confirmed, "already": False, "actor": actor_name}
+        return {"confirmed": confirmed, "already": False, "actor": actor_name, "comment": clean_comment}
 
 
 def followup_notes(status: str = "all", now=None, honor_view_as: bool = False) -> dict:
@@ -605,6 +611,7 @@ def note_history(note_id: int) -> dict:
                     "target_label": TARGET_LABELS.get(a.target_type, a.target_type),
                     "target_name": names.get((a.target_type, a.target_id), "(محذوف)"),
                     "actor_name": a.actor_name or a.username, "username": a.username, "at": a.at,
+                    "comment": getattr(a, "comment", "") or "",
                 }
                 for a in acks
             ],

@@ -5348,16 +5348,30 @@ class MainWindow(QMainWindow):
             self._last_activity = time.monotonic()
 
     def lock_screen(self, reason: str = "قفل يدوي") -> None:
-        """قفل الشاشة وإخفاء المحتوى فورًا مع إمكانية الفتح بكلمة المرور دون إغلاق البرنامج أو فقد الشاشة المفتوحة."""
+        """قفل الشاشة بطبقة تغطية كاملة (دون إخفاء centralWidget حتى لا يتشوه التخطيط أو تتكرر القائمة الجانبية) وتوسيط نافذة كلمة المرور."""
         if getattr(self, "_locked", False) or self._idle_timed_out:
             return
         self._locked = True
-        cw = self.centralWidget()
-        if cw is not None:
-            cw.setVisible(False)
+        overlay = QFrame(self)
+        overlay.setObjectName("lockOverlay")
+        overlay.setStyleSheet("QFrame#lockOverlay { background: rgba(15, 37, 71, 245); }")
+        overlay.setGeometry(self.rect())
+        overlay.raise_()
+        overlay.show()
         try:
-            res = LockScreenDialog(self, reason=reason).exec()
+            dlg = LockScreenDialog(self, reason=reason)
+            dlg.adjustSize()
+            if self.isVisible() and not self.isMinimized():
+                center = self.frameGeometry().center()
+            else:
+                scr = QApplication.primaryScreen()
+                center = scr.availableGeometry().center() if scr else self.rect().center()
+            dlg.move(center.x() - dlg.width() // 2, center.y() - dlg.height() // 2)
+            res = dlg.exec()
         finally:
+            overlay.hide()
+            overlay.setParent(None)
+            overlay.deleteLater()
             self._locked = False
         if res == LockScreenDialog.SWITCH_USER:
             self._idle_timed_out = True
@@ -5368,8 +5382,11 @@ class MainWindow(QMainWindow):
             sv.logout()
             QApplication.exit(RESTART_CODE)
             return
+        cw = self.centralWidget()
         if cw is not None:
-            cw.setVisible(True)
+            cw.updateGeometry()
+            cw.update()
+        self.update()
         self._last_activity = time.monotonic()
 
     def _check_idle_timeout(self) -> bool:
