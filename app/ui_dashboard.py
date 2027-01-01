@@ -800,7 +800,7 @@ class PendingPage(QWidget):
         from . import voyages as vo
         scoped_visits = vs.in_view_scope(vs.list_visits(), honor_view_as=True)
         needs = sorted((v for v in scoped_visits if v["state"]["key"] == vs.NEEDS_REPORT), key=lambda v: v["end_date"])
-        need_links = seg in ("all", "voyages")
+        need_links = seg == "voyages"
         voy_rows = sorted((d for d in vo.in_view_scope(vo.list_voyages(with_links=need_links), honor_view_as=True) if vo.needs_followup(d)),
                           key=lambda d: (d["state"]["key"] != vo.NEEDS_COMPLETION,
                                          d["end_at"] if d["state"]["key"] == vo.NEEDS_COMPLETION else d["start_at"]))
@@ -836,7 +836,7 @@ class PendingPage(QWidget):
         needs, follow_visits, voy_rows, dist_rows, extras = (
             cache["needs"], cache["follow_visits"], cache["voy_rows"], cache["dist_rows"], cache["extras"]
         )
-        if seg in ("all", "voyages") and not cache.get("voy_has_links") and voy_rows:
+        if seg == "voyages" and not cache.get("voy_has_links") and voy_rows:
             from . import voyages as vo
             voy_rows = sorted((d for d in vo.in_view_scope(vo.list_voyages(with_links=True), honor_view_as=True) if vo.needs_followup(d)),
                               key=lambda d: (d["state"]["key"] != vo.NEEDS_COMPLETION,
@@ -921,11 +921,11 @@ class PendingPage(QWidget):
             if show_extras and needs:
                 self.body.addWidget(self._section_label(f"🏢 الزيارات التي تحتاج تقريرًا ({len(needs)})"))
                 for v in needs[:self.limit]:
-                    self.body.addWidget(self._tagged("زيارة", "#6d28d9", self.visit_helper._card(v)))
+                    self.body.addWidget(self._tagged("زيارة", "#6d28d9", self._visit_summary_card(v)))
             if show_extras and voy_rows:
                 self.body.addWidget(self._section_label(f"⚓ طلعات الإبحار التي تحتاج متابعة ({len(voy_rows)})"))
                 for d in voy_rows[:self.limit]:
-                    self.body.addWidget(self._tagged("طلعة إبحار", "#0f766e", self.voyage_helper.card(d)))
+                    self.body.addWidget(self._tagged("طلعة إبحار", "#0f766e", self._voyage_summary_card(d)))
             if show_extras and dist_rows:
                 self.body.addWidget(self._section_label(f"📬 التوزيعات الإلكترونية التي تحتاج تأكيد اطلاع ({len(dist_rows)})"))
                 for r in dist_rows[:self.limit]:
@@ -934,7 +934,52 @@ class PendingPage(QWidget):
                 self.body.addWidget(make_button(f"عرض المزيد ({len(ordered) - self.limit})", self._more, "gray"))
             self.body.addStretch(1)
         finally:
+            from . import theme as _thm
+            if _thm.is_dark() and self.scroll.widget() is not None:
+                _thm.retheme_widget_tree(self.scroll.widget(), True, visible_only=False)
             self.scroll.setUpdatesEnabled(True)
+
+    def _visit_summary_card(self, v: dict) -> QFrame:
+        """بطاقة خفيفة وسريعة للزيارة داخل تبويب «الكل» دون بناء صفحة VisitsPage كاملة في الخلفية."""
+        from .ui_distribution import pill, style_pcard
+        st = v["state"]
+        card = QFrame(); style_pcard(card, st["color"])
+        lay = QVBoxLayout(card); lay.setContentsMargins(12, 8, 12, 8); lay.setSpacing(4)
+        head = QHBoxLayout(); head.setSpacing(8)
+        title = QLabel(f"{v.get('company_name') or 'زيارة'} — {v.get('subject') or ''}")
+        title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;"); title.setWordWrap(True)
+        head.addWidget(title, 1); head.addWidget(pill(st["label"], st["color"]))
+        sub = QLabel(f"📅 من {fmt(v.get('start_date'))} إلى {fmt(v.get('end_date'))}   •   المسؤول: {v.get('responsible_name') or '—'}")
+        sub.setObjectName("pageSub")
+        foot = QHBoxLayout(); foot.addStretch()
+        foot.addWidget(make_button("🏢 فتح في الزيارات", lambda _c=False, vid=v["id"]: self._open_visit_tab(vid), "gray"))
+        lay.addLayout(head); lay.addWidget(sub); lay.addLayout(foot)
+        return card
+
+    def _open_visit_tab(self, visit_id: int) -> None:
+        win = self.window()
+        if hasattr(win, "open_visit"):
+            win.open_visit(visit_id)
+        else:
+            self.segments.set_value("visits")
+
+    def _voyage_summary_card(self, d: dict) -> QFrame:
+        """بطاقة خفيفة وسريعة لطلعة الإبحار داخل تبويب «الكل» دون بناء صفحة VoyagesPage كاملة في الخلفية."""
+        from .ui_distribution import pill, style_pcard
+        st = d["state"]
+        card = QFrame(); style_pcard(card, st["color"])
+        lay = QVBoxLayout(card); lay.setContentsMargins(12, 8, 12, 8); lay.setSpacing(4)
+        head = QHBoxLayout(); head.setSpacing(8)
+        title = QLabel(f"⚓ {d.get('name') or d.get('title') or 'طلعة إبحار'}" + (f" — {d.get('subject')}" if d.get("subject") else ""))
+        title.setStyleSheet("font-size: 14px; font-weight: bold; color: #0f172a;"); title.setWordWrap(True)
+        head.addWidget(title, 1); head.addWidget(pill(st["label"], st["color"]))
+        missing = "، ".join(d.get("missing") or [])
+        sub = QLabel((f"⚠ الناقص: {missing}   •   " if missing else "") + f"البداية: {fmt_dt(d.get('start_at'))} — النهاية: {fmt_dt(d.get('end_at'))}")
+        sub.setObjectName("pageSub"); sub.setWordWrap(True)
+        foot = QHBoxLayout(); foot.addStretch()
+        foot.addWidget(make_button("⚓ فتح في طلعات الإبحار", lambda _c=False: self.segments.set_value("voyages"), "gray"))
+        lay.addLayout(head); lay.addWidget(sub); lay.addLayout(foot)
+        return card
 
     def _dist_card(self, r: dict) -> QFrame:
         """بطاقة سجل له مستلمون لم يؤكدوا الاطلاع: بنفس نمط بطاقة صفحة «التوزيعات الإلكترونية» (المكوّنات المشتركة في ui_distribution)."""
