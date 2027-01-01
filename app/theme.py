@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QTableWidget, QWidget
 
@@ -218,23 +218,47 @@ def transform_inline_qss(qss: str) -> str:
     return _PROP_RE.sub(lambda m: f"{m.group('prop')}: {_map_qss_color(m.group('prop'), m.group('val'))}", qss)
 
 
-def _harmonize_item(it, dark: bool) -> None:
+_ROLE_ORIG_BG = int(Qt.ItemDataRole.UserRole) + 91
+_ROLE_ORIG_FG = int(Qt.ItemDataRole.UserRole) + 92
+
+
+def _harmonize_item(it, dark: bool) -> bool:
     if it is None:
-        return
-    bg = it.background()
-    if bg.style() != 0 and bg.color().isValid():
-        hx = bg.color().name().lower()
-        if dark and hx in _CELL_BG_MAP:
-            it.setBackground(QBrush(QColor(_CELL_BG_MAP[hx])))
-    fg = it.foreground()
-    if fg.style() != 0 and fg.color().isValid():
-        hx = fg.color().name().lower()
-        if dark and hx in _FG_MAP:
-            it.setForeground(QBrush(QColor(_FG_MAP[hx])))
+        return False
+    changed = False
+    if dark:
+        bg = it.background()
+        if bg.style() != 0 and bg.color().isValid():
+            hx = bg.color().name().lower()
+            if hx in _CELL_BG_MAP:
+                if it.data(_ROLE_ORIG_BG) is None:
+                    it.setData(_ROLE_ORIG_BG, hx)
+                it.setBackground(QBrush(QColor(_CELL_BG_MAP[hx])))
+                changed = True
+        fg = it.foreground()
+        if fg.style() != 0 and fg.color().isValid():
+            hx = fg.color().name().lower()
+            if hx in _FG_MAP:
+                if it.data(_ROLE_ORIG_FG) is None:
+                    it.setData(_ROLE_ORIG_FG, hx)
+                it.setForeground(QBrush(QColor(_FG_MAP[hx])))
+                changed = True
+    else:
+        orig_bg = it.data(_ROLE_ORIG_BG)
+        if orig_bg:
+            it.setBackground(QBrush(QColor(orig_bg)))
+            it.setData(_ROLE_ORIG_BG, None)
+            changed = True
+        orig_fg = it.data(_ROLE_ORIG_FG)
+        if orig_fg:
+            it.setForeground(QBrush(QColor(orig_fg)))
+            it.setData(_ROLE_ORIG_FG, None)
+            changed = True
+    return changed
 
 
 def _harmonize_widget(w: QWidget, dark: bool) -> None:
-    if w.objectName() in ("lockOverlay", "brandBox", "sidebarBox", "sidebar"):
+    if isinstance(w, QMainWindow) or w.objectName() in ("lockOverlay", "lockHdr", "brandBox", "sidebarBox", "sidebar"):
         return
     cur = w.styleSheet()
     orig = w.property("_light_qss")
@@ -266,20 +290,34 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
                 w.setText(orig_html)
 
     if isinstance(w, QListWidget) and w.objectName() != "sidebar":
-        for i in range(w.count()):
-            _harmonize_item(w.item(i), dark)
+        if dark or w.property("_has_dark_cells"):
+            touched = False
+            for i in range(w.count()):
+                if _harmonize_item(w.item(i), dark):
+                    touched = True
+            w.setProperty("_has_dark_cells", bool(dark and touched))
     elif isinstance(w, QTableWidget):
-        for r in range(w.rowCount()):
-            for c in range(w.columnCount()):
-                _harmonize_item(w.item(r, c), dark)
+        if dark or w.property("_has_dark_cells"):
+            touched = False
+            for r in range(w.rowCount()):
+                for c in range(w.columnCount()):
+                    if _harmonize_item(w.item(r, c), dark):
+                        touched = True
+            w.setProperty("_has_dark_cells", bool(dark and touched))
 
 
 def retheme_widget_tree(root: QWidget, dark: bool) -> None:
     if root is None:
         return
-    _harmonize_widget(root, dark)
-    for child in root.findChildren(QWidget):
-        _harmonize_widget(child, dark)
+    was_enabled = root.updatesEnabled()
+    root.setUpdatesEnabled(False)
+    try:
+        _harmonize_widget(root, dark)
+        for child in root.findChildren(QWidget):
+            _harmonize_widget(child, dark)
+    finally:
+        root.setUpdatesEnabled(was_enabled)
+        root.update()
 
 
 class _ThemePolishFilter(QObject):
@@ -319,7 +357,7 @@ def _theme_state_key() -> str:
 
 
 def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
-    """تبديل الوضع الليلي/النهاري فورًا على التطبيق بالكامل وحفظ تفضيل الحساب الحالي."""
+    """تبديل الوضع الليلي/النهاري فورًا بدون تهنيج على التطبيق بالكامل وحفظ تفضيل الحساب الحالي."""
     global _DARK_ENABLED, _FILTER
     _DARK_ENABLED = bool(dark)
     from . import ui
@@ -331,11 +369,22 @@ def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
         _apply_palette(target_app, _DARK_ENABLED)
     ui.STYLE = ui.build_style(ui.APP_FONT_FAMILY)
     if target_app is not None:
-        target_app.setStyleSheet(ui.STYLE)
-        for w in target_app.topLevelWidgets():
-            if isinstance(w, QMainWindow):
-                w.setStyleSheet(ui.STYLE)
-            retheme_widget_tree(w, _DARK_ENABLED)
+        wins = list(target_app.topLevelWidgets())
+        for w in wins:
+            w.setUpdatesEnabled(False)
+        try:
+            for w in wins:
+                if isinstance(w, QMainWindow):
+                    w.setProperty("_light_qss", None)
+                    if w.styleSheet():
+                        w.setStyleSheet("")
+            target_app.setStyleSheet(ui.STYLE)
+            for w in wins:
+                retheme_widget_tree(w, _DARK_ENABLED)
+        finally:
+            for w in wins:
+                w.setUpdatesEnabled(True)
+                w.update()
     try:
         ui._state_set("ui", _theme_state_key(), "dark" if _DARK_ENABLED else "light")
     except Exception:
