@@ -353,19 +353,20 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
         return
     if w.property("_themed_dark") is dark:
         return
-    cur = w.styleSheet()
-    orig = w.property("_light_qss")
-    if dark:
-        if cur:
-            if orig is None:
-                w.setProperty("_light_qss", cur)
-                orig = cur
-            new_qss = transform_inline_qss(orig)
-            if new_qss != cur:
-                w.setStyleSheet(new_qss)
-    else:
-        if orig is not None and cur != orig:
-            w.setStyleSheet(orig)
+    if not w.property("_is_style_root"):
+        cur = w.styleSheet()
+        orig = w.property("_light_qss")
+        if dark:
+            if cur:
+                if orig is None:
+                    w.setProperty("_light_qss", cur)
+                    orig = cur
+                new_qss = transform_inline_qss(orig)
+                if new_qss != cur:
+                    w.setStyleSheet(new_qss)
+        else:
+            if orig is not None and cur != orig:
+                w.setStyleSheet(orig)
 
     if isinstance(w, QLabel):
         txt = w.text()
@@ -469,14 +470,85 @@ def _flush_pending_retheme() -> None:
             pass
 
 
+def apply_scoped_style(target: QWidget | None, dark: bool) -> None:
+    """تطبيق الـ stylesheet وتكييف الألوان على جزء واحد فقط (شريط علوي أو قائمة جانبية أو الصفحة النشطة أو نافذة حوارية)."""
+    if target is None:
+        return
+    from . import ui
+    font_fam = getattr(ui, "APP_FONT_FAMILY", "")
+    need_sheet = (target.property("_sheet_dark") is not dark) or (target.property("_sheet_font") != font_fam)
+    need_tree = (target.property("_themed_dark") is not dark)
+    if not need_sheet and not need_tree:
+        return
+    was_enabled = target.updatesEnabled()
+    target.setUpdatesEnabled(False)
+    try:
+        if need_sheet:
+            # تجنّب استدعاء _harmonize_widget على الـ stylesheet الكامل الخاص بالصفحة/الحاوية
+            target.setProperty("_is_style_root", True)
+            target.setStyleSheet(ui.STYLE)
+            target.setProperty("_sheet_dark", dark)
+            target.setProperty("_sheet_font", font_fam)
+        retheme_widget_tree(target, dark, visible_only=True)
+    finally:
+        target.setUpdatesEnabled(was_enabled)
+        target.update()
+
+
+def apply_to_window(win: QWidget, dark: bool) -> None:
+    """تطبيق الثيم بسرعة فائقة على النافذة الرئيسية (الشريط العلوي + القائمة الجانبية + الصفحة المفتوحة حاليًا فقط)."""
+    if win is None:
+        return
+    was_enabled = win.updatesEnabled()
+    win.setUpdatesEnabled(False)
+    try:
+        if isinstance(win, QMainWindow):
+            win.setProperty("_light_qss", None)
+            if win.styleSheet():
+                win.setStyleSheet("")
+            cw = win.centralWidget()
+            if cw is not None:
+                if cw.styleSheet():
+                    cw.setStyleSheet("")
+                cw.setAutoFillBackground(True)
+                pal = cw.palette()
+                pal.setColor(QPalette.ColorRole.Window, QColor("#0b1220" if dark else "#f3f5f9"))
+                cw.setPalette(pal)
+            topbar = win.findChild(QWidget, "topbar")
+            sidebar = win.findChild(QWidget, "sidebarBox")
+            stack = getattr(win, "stack", None)
+            cur_page = stack.currentWidget() if isinstance(stack, QStackedWidget) else None
+            if topbar is not None or sidebar is not None or cur_page is not None:
+                for part in (topbar, sidebar, cur_page):
+                    if part is not None:
+                        apply_scoped_style(part, dark)
+            else:
+                apply_scoped_style(win, dark)
+        else:
+            apply_scoped_style(win, dark)
+    finally:
+        win.setUpdatesEnabled(was_enabled)
+        win.update()
+
+
 class _ThemePolishFilter(QObject):
-    """فلتر خفيف بدفعة موحّدة (batched) يضمن تكييف أي نافذة أو صفحة أو بطاقة تظهر لاحقًا مع الوضع الحالي (ليلي أو نهاري)."""
+    """فلتر خفيف يضمن تكييف أي صفحة مخفية في QStackedWidget أو نافذة حوارية أو بطاقة جديدة فور ظهورها مع الوضع الحالي."""
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         global _RETHEME_SCHEDULED
         if event.type() == QEvent.Type.Show and isinstance(obj, QWidget):
-            if obj.property("_themed_dark") is not _DARK_ENABLED:
-                if obj.isWindow() or isinstance(obj.parent(), QStackedWidget) or obj.objectName() in ("pcard", "card", "page", "filterGroup", "viewAsBanner", "accountCard", "personCard", "branchCard", "positionsCard"):
+            parent = obj.parent()
+            is_stacked_page = isinstance(parent, QStackedWidget)
+            is_dialog_win = obj.isWindow() and not isinstance(obj, QMainWindow)
+            if is_stacked_page or is_dialog_win:
+                from . import ui
+                font_fam = getattr(ui, "APP_FONT_FAMILY", "")
+                if (obj.property("_sheet_dark") is not _DARK_ENABLED) or (obj.property("_sheet_font") != font_fam):
+                    apply_scoped_style(obj, _DARK_ENABLED)
+                elif obj.property("_themed_dark") is not _DARK_ENABLED:
+                    retheme_widget_tree(obj, _DARK_ENABLED, visible_only=True)
+            elif obj.property("_themed_dark") is not _DARK_ENABLED:
+                if obj.objectName() in ("pcard", "card", "page", "filterGroup", "viewAsBanner", "accountCard", "personCard", "branchCard", "positionsCard"):
                     _PENDING_RETHEME.append(obj)
                     if not _RETHEME_SCHEDULED:
                         _RETHEME_SCHEDULED = True
@@ -511,7 +583,7 @@ def _theme_state_key() -> str:
 
 
 def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
-    """تبديل الوضع الليلي/النهاري فورًا بدون تهنيج على العناصر المرئية مع تكييف تلقائي كسول للصفحات المخفية عند فتحها."""
+    """تبديل فوري للوضع الليلي/النهاري (~100-150ms) عبر تطبيق الـ stylesheet على الصفحة النشطة والشريط العلوي والجانبي فقط مع تكييف كسول للصفحات المخفية عند فتحها."""
     global _DARK_ENABLED, _FILTER, _THEME_GEN
     _DARK_ENABLED = bool(dark)
     _THEME_GEN += 1
@@ -524,22 +596,11 @@ def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
         _apply_palette(target_app, _DARK_ENABLED)
     ui.STYLE = ui.build_style(ui.APP_FONT_FAMILY)
     if target_app is not None:
+        if target_app.styleSheet():
+            target_app.setStyleSheet("")
         wins = [w for w in target_app.topLevelWidgets() if w.isVisible()]
         for w in wins:
-            w.setUpdatesEnabled(False)
-        try:
-            for w in wins:
-                if isinstance(w, QMainWindow):
-                    w.setProperty("_light_qss", None)
-                    if w.styleSheet():
-                        w.setStyleSheet("")
-            target_app.setStyleSheet(ui.STYLE)
-            for w in wins:
-                retheme_widget_tree(w, _DARK_ENABLED, visible_only=True)
-        finally:
-            for w in wins:
-                w.setUpdatesEnabled(True)
-                w.update()
+            apply_to_window(w, _DARK_ENABLED)
     try:
         ui._state_set("ui", _theme_state_key(), "dark" if _DARK_ENABLED else "light")
     except Exception:

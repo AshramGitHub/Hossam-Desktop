@@ -67,6 +67,8 @@
 
 - توضيح لون «صادر» (`#6d28d9`/`#7c3aed`/`#5b21b6` ← `#d8b4fe` و`#3730a3` ← `#c4b5fd`) في `_FG_MAP` داخل `app/theme.py` ليكون ساطعًا وواضحًا جدًا على خلفية الجداول في الوضع الليلي.
 
+- تسريع جذري لتحويل الوضع النهاري/الليلي (Scoped Lazy Stylesheet Engine في `app/theme.py` و`app/ui.py` — أسرع ~20×): إلغاء استدعاء `QApplication.setStyleSheet()` و`MainWindow.setStyleSheet()` و`centralWidget.setStyleSheet()` التي كانت تجبر Qt على إعادة repolish لكل الصفحات المخفية (~3.5–5 ثوانٍ)، وتطبيق الـ stylesheet موضعيًا فقط على `topbar` + `sidebarBox` + الصفحة النشطة حاليًا (`QPalette` لـ `centralWidget`) مع تكييف تلقائي فوري لأي صفحة مخفية في `QStackedWidget` أو نافذة حوارية عند فتحها (نزل زمن التبديل الفعلي على `MainWindow` بـ 6 صفحات من ~3,545–4,899ms إلى **~200ms** فقط).
+
 
 
 

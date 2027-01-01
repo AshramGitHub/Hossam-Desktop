@@ -223,10 +223,8 @@ def apply_app_font(app: QApplication | None = None, family: str | None = None) -
     target_app = app or QApplication.instance()
     if target_app is not None:
         target_app.setFont(QFont(fam, 10))
-        target_app.setStyleSheet(STYLE)
-        for w in target_app.topLevelWidgets():
-            if isinstance(w, QMainWindow):
-                w.setStyleSheet(STYLE)
+        from . import theme as _thm
+        _thm.set_dark_mode(_thm.is_dark(), app=target_app)
     return fam
 
 
@@ -5035,7 +5033,6 @@ class MainWindow(QMainWindow):
         avail = screen.availableGeometry() if screen is not None else None            # لا تتجاوز النافذة شاشة اللاب توب
         self.resize(min(1250, avail.width() - 20) if avail else 1250, min(740, avail.height() - 40) if avail else 740)
         self.setMinimumSize(780, 500)
-        self.setStyleSheet(STYLE)
 
         self.home = DashboardPage()
         self._page_factories: dict[str, object] = {}
@@ -5237,7 +5234,9 @@ class MainWindow(QMainWindow):
         self._apply_sidebar_state()
         self._start_background_services()
         from . import theme
-        self._sync_theme_button(theme.load_saved_theme())
+        _dark_init = theme.load_saved_theme()
+        theme.apply_to_window(self, _dark_init)
+        self._sync_theme_button(_dark_init)
 
     def _ensure_index(self, index: int) -> QWidget:
         """يبني الصفحة الكسولة عند أول فتح أو وصول لها ويستبدلها مكان الـ placeholder في QStackedWidget."""
@@ -5249,8 +5248,7 @@ class MainWindow(QMainWindow):
             return widget
         real = factory()
         from . import theme
-        if theme.is_dark():
-            theme.retheme_widget_tree(real, True)
+        theme.apply_scoped_style(real, theme.is_dark())
         self._built_pages[name] = real
         self.pages[index] = (name, real)
         cur = self.stack.currentIndex()
