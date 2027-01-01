@@ -431,8 +431,9 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
 def retheme_widget_tree(root: QWidget, dark: bool, visible_only: bool = False) -> None:
     if root is None:
         return
-    was_enabled = root.updatesEnabled()
-    root.setUpdatesEnabled(False)
+    own_disabled = root.testAttribute(Qt.WidgetAttribute.WA_UpdatesDisabled)
+    if not own_disabled:
+        root.setUpdatesEnabled(False)
     try:
         stack = [root]
         while stack:
@@ -444,8 +445,9 @@ def retheme_widget_tree(root: QWidget, dark: bool, visible_only: bool = False) -
                 if isinstance(ch, QWidget):
                     stack.append(ch)
     finally:
-        root.setUpdatesEnabled(was_enabled)
-        root.update()
+        if not own_disabled:
+            root.setUpdatesEnabled(True)
+            root.update()
 
 
 _PENDING_RETHEME: list[QWidget] = []
@@ -536,8 +538,9 @@ def apply_scoped_style(target: QWidget | None, dark: bool) -> None:
     need_tree = (target.property("_themed_dark") is not dark)
     if not need_sheet and not need_tree:
         return
-    was_enabled = target.updatesEnabled()
-    target.setUpdatesEnabled(False)
+    own_disabled = target.testAttribute(Qt.WidgetAttribute.WA_UpdatesDisabled)
+    if not own_disabled:
+        target.setUpdatesEnabled(False)
     try:
         # تكييف الأبناء قبل تطبيق stylesheet الحاوية يقلّص الـ cascade إلى مرور واحد ويشمل العناصر المخفية (الفلاتر/التبويبات)
         target.setProperty("_is_style_root", True)
@@ -547,16 +550,18 @@ def apply_scoped_style(target: QWidget | None, dark: bool) -> None:
             target.setProperty("_sheet_dark", dark)
             target.setProperty("_sheet_font", font_fam)
     finally:
-        target.setUpdatesEnabled(was_enabled)
-        target.update()
+        if not own_disabled:
+            target.setUpdatesEnabled(True)
+            target.update()
 
 
 def apply_to_window(win: QWidget, dark: bool) -> None:
     """تطبيق الثيم بسرعة فائقة على النافذة الرئيسية (الشريط العلوي + القائمة الجانبية + الصفحة المفتوحة حاليًا فقط)."""
     if win is None:
         return
-    was_enabled = win.updatesEnabled()
-    win.setUpdatesEnabled(False)
+    own_disabled = win.testAttribute(Qt.WidgetAttribute.WA_UpdatesDisabled)
+    if not own_disabled:
+        win.setUpdatesEnabled(False)
     try:
         if isinstance(win, QMainWindow):
             win.setProperty("_light_qss", None)
@@ -589,8 +594,9 @@ def apply_to_window(win: QWidget, dark: bool) -> None:
         else:
             apply_scoped_style(win, dark)
     finally:
-        win.setUpdatesEnabled(was_enabled)
-        win.update()
+        if not own_disabled:
+            win.setUpdatesEnabled(True)
+            win.update()
 
 
 class _ThemePolishFilter(QObject):

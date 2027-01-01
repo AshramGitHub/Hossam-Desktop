@@ -71,6 +71,8 @@
 
 - إصلاح تداخل «جزء نهاري وجزء ليلي» عند فتح البرنامج على الوضع الليلي ثم التحويل للنهاري وتحسين سرعة الشريط العلوي والجانبي (`app/theme.py` و`app/ui.py`): (1) حفظ الألوان النهارية الأصلية في `_ROLE_ORIG_FG`/`_ROLE_ORIG_BG` داخل `color_item` وصفوف «المفضلة» (`fav_bg`) مع `_has_dark_cells` لتعود كلها للنهاري بدقة 100%؛ (2) تكييف كامل عناصر الصفحة النشطة بما فيها الفلاتر المطوية والتبويبات المخفية (`visible_only=False`) قبل تطبيق الـ stylesheet في مرور cascade واحد؛ (3) تخصيص QSS خفيف جدًا (< 800 بايت) لـ `sidebarBox` و`topbar` بدل الـ 11KB الكامل.
 
+- إصلاح عاجل للشاشة الفارغة / اختفاء الشريط العلوي والقائمة الجانبية عند الدخول (`app/theme.py`): استبدال `updatesEnabled()` (التي ترث `False` من الأب فتُعطّل الرسم على الأبناء نهائيًا) بفحص الصفة الذاتية `testAttribute(Qt.WidgetAttribute.WA_UpdatesDisabled)` داخل `retheme_widget_tree` و`apply_scoped_style` و`apply_to_window`.
+
 
 
 
