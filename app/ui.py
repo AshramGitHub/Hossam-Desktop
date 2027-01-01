@@ -185,8 +185,10 @@ _FONTS_LOADED = False
 
 
 def build_style(font_family: str = APP_FONT_FAMILY) -> str:
-    """يبني ورقة الأنماط بالخط المختار مع مسارات الأيقونات الصحيحة."""
-    return (_BASE_STYLE
+    """يبني ورقة الأنماط بالخط المختار والوضع الحالي (نهاري/ليلي) مع مسارات الأيقونات الصحيحة."""
+    from . import theme
+    base = theme.DARK_BASE_STYLE if theme.is_dark() else _BASE_STYLE
+    return (base
             .replace("@FONT@", font_family)
             .replace("@ARROW@", (RESOURCES / "arrow_down.png").as_posix())
             .replace("@CHECK@", (RESOURCES / "check.png").as_posix()))
@@ -1318,10 +1320,14 @@ class MultiSelectDialog(QDialog):
 
     @staticmethod
     def _paint(item: QListWidgetItem) -> None:
-        """الصف المحدّد يتلوّن ويصير خطه عريضًا فيظهر المختار بوضوح."""
+        """الصف المحدّد يتلوّن ويصير خطه عريضًا فيظهر المختار بوضوح (متوافق مع الوضع النهاري والليلي)."""
+        from . import theme
         on = item.checkState() == Qt.CheckState.Checked
         font = item.font(); font.setBold(on); item.setFont(font)
-        item.setBackground(QBrush(QColor("#dbeafe" if on else "#ffffff")))
+        if theme.is_dark():
+            item.setBackground(QBrush(QColor("#1e3a6d" if on else "#0f172a")))
+        else:
+            item.setBackground(QBrush(QColor("#dbeafe" if on else "#ffffff")))
 
     def _on_item_changed(self, item: QListWidgetItem) -> None:
         if item.data(Qt.ItemDataRole.UserRole) is not None:
@@ -5159,6 +5165,10 @@ class MainWindow(QMainWindow):
         )
         self.account_warn.setVisible(False)
         self.account_warnings: list[str] = []
+        self.btn_theme_top = make_button("🌙  ليلي", self._toggle_theme, "gray")
+        self.btn_theme_top.setToolTip("التبديل بين الوضع الليلي (Night Mode) والوضع النهاري")
+        self.btn_theme_top.setFixedHeight(32)
+        self.btn_theme_top.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_online = make_button("🟢 المتصلون 1", self._show_online_popup, "gray")
         self.btn_online.setToolTip("الحسابات المتصلة الآن على البرنامج (اضغط أو قف للعرض)")
         self.btn_online.setFixedHeight(32)
@@ -5184,8 +5194,9 @@ class MainWindow(QMainWindow):
         follow_scope(self, lambda _m: self._schedule_badges(generate=False))
         self.bell.setFixedHeight(32); self.bell.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         row1 = QHBoxLayout(); row1.setSpacing(6)
-        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_online); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.btn_lock_top); row1.addWidget(self.bell)
+        row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_online); row1.addWidget(self.btn_theme_top); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.btn_lock_top); row1.addWidget(self.bell)
         row1.setAlignment(self.btn_online, Qt.AlignmentFlag.AlignVCenter)
+        row1.setAlignment(self.btn_theme_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.btn_refresh_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.btn_lock_top, Qt.AlignmentFlag.AlignVCenter)
         row1.setAlignment(self.bell, Qt.AlignmentFlag.AlignVCenter)
@@ -5211,6 +5222,8 @@ class MainWindow(QMainWindow):
         self.sidebar.setCurrentRow(0)
         self._apply_sidebar_state()
         self._start_background_services()
+        from . import theme
+        self._sync_theme_button(theme.load_saved_theme())
 
     def _ensure_index(self, index: int) -> QWidget:
         """يبني الصفحة الكسولة عند أول فتح أو وصول لها ويستبدلها مكان الـ placeholder في QStackedWidget."""
@@ -5221,6 +5234,9 @@ class MainWindow(QMainWindow):
         if factory is None:
             return widget
         real = factory()
+        from . import theme
+        if theme.is_dark():
+            theme.retheme_widget_tree(real, True)
         self._built_pages[name] = real
         self.pages[index] = (name, real)
         cur = self.stack.currentIndex()
@@ -5515,16 +5531,34 @@ class MainWindow(QMainWindow):
             self.btn_online.setToolTip("لا يوجد متصلون حاليًا")
         return sessions
 
+    def _sync_theme_button(self, dark: bool) -> None:
+        self.btn_theme_top.setText("☀️  نهاري" if dark else "🌙  ليلي")
+
+    @safe
+    def _toggle_theme(self) -> None:
+        from . import theme
+        dark = theme.set_dark_mode(not theme.is_dark())
+        self._sync_theme_button(dark)
+        toast(self, "تم تفعيل الوضع الليلي (Night Mode)" if dark else "تم التبديل إلى الوضع النهاري", "info")
+
     @safe
     def _show_online_popup(self) -> None:
         """عرض قائمة مختصرة بالحسابات المتصلة الآن عند الضغط على زر «المتصلون»."""
+        from . import theme
         sessions = self._update_online_indicator()
         menu = QMenu(self)
-        menu.setStyleSheet(
-            "QMenu { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; font-size: 13px; }"
-            "QMenu::item { padding: 6px 14px; color: #0f172a; }"
-            "QMenu::item:disabled { color: #065f46; font-weight: bold; }"
-        )
+        if theme.is_dark():
+            menu.setStyleSheet(
+                "QMenu { background: #131d31; border: 1px solid #334155; border-radius: 8px; padding: 6px; font-size: 13px; }"
+                "QMenu::item { padding: 6px 14px; color: #f1f5f9; }"
+                "QMenu::item:disabled { color: #6ee7b7; font-weight: bold; }"
+            )
+        else:
+            menu.setStyleSheet(
+                "QMenu { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; font-size: 13px; }"
+                "QMenu::item { padding: 6px 14px; color: #0f172a; }"
+                "QMenu::item:disabled { color: #065f46; font-weight: bold; }"
+            )
         hdr = menu.addAction(f"🟢  المتصلون الآن ({len(sessions)})")
         hdr.setEnabled(False)
         menu.addSeparator()
