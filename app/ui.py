@@ -5045,6 +5045,8 @@ class MainWindow(QMainWindow):
         self.home = DashboardPage()
         self._page_factories: dict[str, object] = {}
         self._built_pages: dict[str, QWidget] = {"لوحة المعلومات": self.home}
+        self._page_sigs: dict[str, tuple] = {}
+        self._nav_gen: int = 0
 
         def _make_list(kind: str):
             p = ListPage(kind)
@@ -5669,6 +5671,7 @@ class MainWindow(QMainWindow):
         if sig == getattr(self, "_last_db_sig", None):
             return
         self._last_db_sig = sig
+        self._page_sigs.clear()
         idx = self.sidebar.currentRow()
         if idx < 0 or idx >= len(self.pages):
             return
@@ -5676,9 +5679,11 @@ class MainWindow(QMainWindow):
         if isinstance(page, ListPage) and page.search_box.hasFocus():
             return
         try:
+            name = self.pages[idx][0]
             if hasattr(page, "refresh"):
-                with perf.measure(f"تحديث تلقائي لصفحة «{self.pages[idx][0]}»"):
+                with perf.measure(f"تحديث تلقائي لصفحة «{name}»"):
                     page.refresh()
+                self._page_sigs[name] = self._current_page_sig()
             self._update_backup_note()
             self._update_badges()
             self._update_account_bar()
@@ -5708,12 +5713,14 @@ class MainWindow(QMainWindow):
         if sig == getattr(self, "_last_notif_sig", None):
             return
         self._last_notif_sig = sig
+        self._page_sigs.clear()
         self._update_badges(generate=False)
         idx = self.sidebar.currentRow()
         if 0 <= idx < len(self.pages) and self.pages[idx][0] == "الإشعارات":
             page = self.pages[idx][1]
             if hasattr(page, "refresh"):
                 page.refresh()
+                self._page_sigs["الإشعارات"] = self._current_page_sig()
 
     def closeEvent(self, event) -> None:       # noqa: N802
         for timer in (getattr(self, "ping_timer", None), getattr(self, "refresh_timer", None), getattr(self, "notif_timer", None)):
@@ -5722,13 +5729,41 @@ class MainWindow(QMainWindow):
         self._end_session()
         super().closeEvent(event)
 
+    @staticmethod
+    def _current_page_sig() -> tuple:
+        from . import database as _db
+        va = viewscope.view_as_info()
+        return (_db.db_signature(), viewscope.get_mode(), va["id"] if va else None)
+
     def change_page(self, index: int) -> None:
+        if index < 0 or index >= len(self.pages):
+            return
+        name = self.pages[index][0]
+        was_built = name in self._built_pages
         page = self._ensure_index(index)
         self.stack.setCurrentIndex(index)
-        name = self.pages[index][0]
-        if hasattr(page, "refresh"):
-            with perf.measure(f"فتح صفحة «{name}»"):
-                page.refresh()
+        self._nav_gen += 1
+        gen = self._nav_gen
+        if not hasattr(page, "refresh"):
+            return
+        cur_sig = self._current_page_sig()
+        # إذا كانت الصفحة مبنية مسبقًا ولم تتغير قاعدة البيانات ولا نطاق العرض: انتقال فوري في < 5ms بدون إعادة استعلام
+        if was_built and self._page_sigs.get(name) == cur_sig:
+            return
+        # تأجيل التحديث لدورة الحدث التالية (0ms) حتى يظهر الانتقال فورًا، وتُلغى التحديثات الوسطية عند التنقل السريع
+        def _do_refresh() -> None:
+            if gen != self._nav_gen:
+                return
+            try:
+                now_sig = self._current_page_sig()
+                if was_built and self._page_sigs.get(name) == now_sig:
+                    return
+                with perf.measure(f"فتح صفحة «{name}»"):
+                    page.refresh()
+                self._page_sigs[name] = self._current_page_sig()
+            except Exception:
+                log.exception("تعذّر تحديث صفحة «%s»", name)
+        QTimer.singleShot(0, _do_refresh)
 
     def current_list(self) -> "ListPage":
         """صفحة السجلات المفتوحة الآن (الإشارات لو كنت فيها، وإلا المكاتبات)."""
@@ -5770,12 +5805,14 @@ class MainWindow(QMainWindow):
         info(self, "\n\n".join(self.account_warnings))
 
     def refresh_all(self) -> None:
+        self._page_sigs.clear()
         self._update_account_bar()
         idx = self.sidebar.currentRow()
         if 0 <= idx < len(self.pages):
-            page = self.pages[idx][1]
+            name, page = self.pages[idx]
             if hasattr(page, "refresh"):
                 page.refresh()
+                self._page_sigs[name] = self._current_page_sig()
         self._update_badges()
 
     @safe

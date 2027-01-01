@@ -156,6 +156,10 @@ _FG_MAP = {
     "#7c3aed": "#d8b4fe",
     "#5b21b6": "#d8b4fe",
     "#3730a3": "#c4b5fd",
+    "#111827": "#f8fafc",
+    "#1f2937": "#f1f5f9",
+    "#374151": "#e2e8f0",
+    "#4b5563": "#cbd5e1",
 }
 
 _CELL_BG_MAP = {
@@ -616,7 +620,10 @@ class _ThemePolishFilter(QObject):
                 elif obj.property("_themed_dark") is not _DARK_ENABLED:
                     retheme_widget_tree(obj, _DARK_ENABLED, visible_only=False)
             elif obj.property("_themed_dark") is not _DARK_ENABLED:
-                if obj.objectName() in ("pcard", "card", "page", "filterGroup", "viewAsBanner", "accountCard", "personCard", "branchCard", "positionsCard"):
+                if (
+                    obj.objectName() in ("pcard", "card", "vcard", "visitCard", "distCard", "voyageCard", "page", "filterGroup", "viewAsBanner", "accountCard", "personCard", "branchCard", "positionsCard")
+                    or (isinstance(obj, QWidget) and bool(obj.styleSheet()))
+                ):
                     _PENDING_RETHEME.append(obj)
                     if not _RETHEME_SCHEDULED:
                         _RETHEME_SCHEDULED = True
@@ -639,6 +646,20 @@ def _apply_palette(app: QApplication, dark: bool) -> None:
         pal.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
         pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#94a3b8"))
+    else:
+        # تثبيت ألوان الوضع النهاري صراحةً حتى لا يتسرب Windows Dark Theme إلى جداول النوافذ الحوارية (مثل عرض حساب شخص)
+        pal.setColor(QPalette.ColorRole.Window, QColor("#f3f5f9"))
+        pal.setColor(QPalette.ColorRole.WindowText, QColor("#0f172a"))
+        pal.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+        pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#f8fafc"))
+        pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#0f2547"))
+        pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#ffffff"))
+        pal.setColor(QPalette.ColorRole.Text, QColor("#0f172a"))
+        pal.setColor(QPalette.ColorRole.Button, QColor("#eef2f7"))
+        pal.setColor(QPalette.ColorRole.ButtonText, QColor("#0f172a"))
+        pal.setColor(QPalette.ColorRole.Highlight, QColor("#1d4ed8"))
+        pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#64748b"))
     app.setPalette(pal)
 
 

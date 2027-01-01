@@ -161,9 +161,17 @@ def _setup_connection(dbapi_connection) -> None:
     cur.close()
 
 
+_LOCAL_WRITE_VER = 0
+
+
+def bump_signature() -> None:
+    global _LOCAL_WRITE_VER
+    _LOCAL_WRITE_VER += 1
+
+
 def db_signature() -> tuple:
-    """بصمة خفيفة جدًا لملف قاعدة البيانات (بدون فتح اتصال ولا قفل شبكة) لمعرفة هل تغيّرت البيانات من مستخدم آخر."""
-    sig = []
+    """بصمة خفيفة جدًا لملف قاعدة البيانات (بدون فتح اتصال ولا قفل شبكة) + عدّاد الكتابات المحلية لمعرفة هل تغيّرت البيانات."""
+    sig = [_LOCAL_WRITE_VER]
     for p in (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal")):
         try:
             st = p.stat()
@@ -174,6 +182,12 @@ def db_signature() -> tuple:
 
 
 Session = sessionmaker(engine, expire_on_commit=False)
+
+
+@event.listens_for(Session, "after_commit")
+def _on_session_commit(_session) -> None:
+    global _LOCAL_WRITE_VER
+    _LOCAL_WRITE_VER += 1
 
 
 class Base(DeclarativeBase):
