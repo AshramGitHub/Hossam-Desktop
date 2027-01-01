@@ -483,6 +483,14 @@ QListWidget#sidebar { background: #0b1c36; color: #e2e8f0; border: none; font-si
 QListWidget#sidebar::item { padding: 7px 12px; margin: 1px 8px; border-radius: 9px; border: none; }
 QListWidget#sidebar::item:hover:!selected { background: #142c52; color: #ffffff; }
 QListWidget#sidebar::item:selected { background: #1e40af; color: #ffffff; font-weight: bold; border-right: 4px solid #d9a441; }
+QWidget#sidebarBox QPushButton { background: #13294b; color: #e2e8f0; border: 1px solid #1e3a6d; border-radius: 9px; padding: 7px 12px; font-weight: bold; font-size: 12.5px; }
+QWidget#sidebarBox QPushButton:hover { background: #1d3b6b; color: #ffffff; border-color: #2b5292; }
+QWidget#sidebarBox QPushButton:pressed { background: #0f213d; }
+QWidget#sidebarBox QScrollBar:vertical { background: #0b1c36; width: 6px; margin: 2px 0; border: none; }
+QWidget#sidebarBox QScrollBar::handle:vertical { background: #223b66; border-radius: 3px; min-height: 24px; }
+QWidget#sidebarBox QScrollBar::handle:vertical:hover { background: #33558f; }
+QWidget#sidebarBox QScrollBar::add-line:vertical, QWidget#sidebarBox QScrollBar::sub-line:vertical { height: 0px; border: none; background: none; }
+QWidget#sidebarBox QScrollBar::add-page:vertical, QWidget#sidebarBox QScrollBar::sub-page:vertical { background: none; }
 QToolTip { background-color: #0f2547; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
 """
 
@@ -493,6 +501,14 @@ QListWidget#sidebar { background: #070d18; color: #e2e8f0; border: none; font-si
 QListWidget#sidebar::item { padding: 7px 12px; margin: 1px 8px; border-radius: 9px; border: none; }
 QListWidget#sidebar::item:hover:!selected { background: #13213a; color: #ffffff; }
 QListWidget#sidebar::item:selected { background: #1e3a6d; color: #ffffff; font-weight: bold; border-right: 4px solid #d9a441; }
+QWidget#sidebarBox QPushButton { background: #101b2e; color: #e2e8f0; border: 1px solid #1e2f4d; border-radius: 9px; padding: 7px 12px; font-weight: bold; font-size: 12.5px; }
+QWidget#sidebarBox QPushButton:hover { background: #182947; color: #ffffff; border-color: #2b4470; }
+QWidget#sidebarBox QPushButton:pressed { background: #0b1322; }
+QWidget#sidebarBox QScrollBar:vertical { background: #070d18; width: 6px; margin: 2px 0; border: none; }
+QWidget#sidebarBox QScrollBar::handle:vertical { background: #1e2f4d; border-radius: 3px; min-height: 24px; }
+QWidget#sidebarBox QScrollBar::handle:vertical:hover { background: #2e4875; }
+QWidget#sidebarBox QScrollBar::add-line:vertical, QWidget#sidebarBox QScrollBar::sub-line:vertical { height: 0px; border: none; background: none; }
+QWidget#sidebarBox QScrollBar::add-page:vertical, QWidget#sidebarBox QScrollBar::sub-page:vertical { background: none; }
 QToolTip { background-color: #0f172a; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
 """
 
