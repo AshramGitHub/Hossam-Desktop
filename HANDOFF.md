@@ -69,6 +69,8 @@
 
 - تسريع جذري لتحويل الوضع النهاري/الليلي (Scoped Lazy Stylesheet Engine في `app/theme.py` و`app/ui.py` — أسرع ~20×): إلغاء استدعاء `QApplication.setStyleSheet()` و`MainWindow.setStyleSheet()` و`centralWidget.setStyleSheet()` التي كانت تجبر Qt على إعادة repolish لكل الصفحات المخفية (~3.5–5 ثوانٍ)، وتطبيق الـ stylesheet موضعيًا فقط على `topbar` + `sidebarBox` + الصفحة النشطة حاليًا (`QPalette` لـ `centralWidget`) مع تكييف تلقائي فوري لأي صفحة مخفية في `QStackedWidget` أو نافذة حوارية عند فتحها (نزل زمن التبديل الفعلي على `MainWindow` بـ 6 صفحات من ~3,545–4,899ms إلى **~200ms** فقط).
 
+- إصلاح تداخل «جزء نهاري وجزء ليلي» عند فتح البرنامج على الوضع الليلي ثم التحويل للنهاري وتحسين سرعة الشريط العلوي والجانبي (`app/theme.py` و`app/ui.py`): (1) حفظ الألوان النهارية الأصلية في `_ROLE_ORIG_FG`/`_ROLE_ORIG_BG` داخل `color_item` وصفوف «المفضلة» (`fav_bg`) مع `_has_dark_cells` لتعود كلها للنهاري بدقة 100%؛ (2) تكييف كامل عناصر الصفحة النشطة بما فيها الفلاتر المطوية والتبويبات المخفية (`visible_only=False`) قبل تطبيق الـ stylesheet في مرور cascade واحد؛ (3) تخصيص QSS خفيف جدًا (< 800 بايت) لـ `sidebarBox` و`topbar` بدل الـ 11KB الكامل.
+
 
 
 

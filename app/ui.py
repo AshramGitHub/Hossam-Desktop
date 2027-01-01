@@ -537,8 +537,13 @@ class LookupPicker(QWidget):
 
 
 def color_item(item: QTableWidgetItem, color: str | None, bold: bool = True) -> None:
-    if color:
+    if color and item is not None:
         from . import theme
+        if theme.is_dark():
+            item.setData(theme._ROLE_ORIG_FG, color.strip().lower())
+            tbl = item.tableWidget()
+            if tbl is not None:
+                tbl.setProperty("_has_dark_cells", True)
         item.setForeground(QBrush(QColor(theme.adapt_fg(color))))
         font = QFont(); font.setBold(bold); item.setFont(font)
 
@@ -3504,7 +3509,10 @@ class ListPage(QWidget):
                 if cell is not None:
                     cell.setBackground(fav_bg)        # علامة واضحة في الصف نفسه متناسقة مع النهاري والليلي
                     if theme.is_dark():
+                        cell.setData(theme._ROLE_ORIG_BG, "#fffbeb")
+                        cell.setData(theme._ROLE_ORIG_FG, "#0f172a")
                         cell.setForeground(QBrush(QColor("#fef08a")))
+                        t.setProperty("_has_dark_cells", True)
         if incoming:
             color_item(t.item(i, self.PRESENT_COL), "#1d4ed8")
             color_item(t.item(i, self.RESP_COL), resp_color)

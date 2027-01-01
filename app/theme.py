@@ -470,8 +470,64 @@ def _flush_pending_retheme() -> None:
             pass
 
 
+_SIDEBAR_LIGHT = """
+QWidget#sidebarBox { background: #0b1c36; }
+QWidget#brandBox { background: #09162b; }
+QListWidget#sidebar { background: #0b1c36; color: #e2e8f0; border: none; font-size: 13px; outline: 0; padding: 4px 0; }
+QListWidget#sidebar::item { padding: 7px 12px; margin: 1px 8px; border-radius: 9px; border: none; }
+QListWidget#sidebar::item:hover:!selected { background: #142c52; color: #ffffff; }
+QListWidget#sidebar::item:selected { background: #1e40af; color: #ffffff; font-weight: bold; border-right: 4px solid #d9a441; }
+QToolTip { background-color: #0f2547; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
+"""
+
+_SIDEBAR_DARK = """
+QWidget#sidebarBox { background: #070d18; border-left: 1px solid #1e293b; }
+QWidget#brandBox { background: #050912; }
+QListWidget#sidebar { background: #070d18; color: #e2e8f0; border: none; font-size: 13px; outline: 0; padding: 4px 0; }
+QListWidget#sidebar::item { padding: 7px 12px; margin: 1px 8px; border-radius: 9px; border: none; }
+QListWidget#sidebar::item:hover:!selected { background: #13213a; color: #ffffff; }
+QListWidget#sidebar::item:selected { background: #1e3a6d; color: #ffffff; font-weight: bold; border-right: 4px solid #d9a441; }
+QToolTip { background-color: #0f172a; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
+"""
+
+_TOPBAR_LIGHT = """
+QWidget { color: #0f172a; font-family: "@FONT@", "Cairo", "Segoe UI", Tahoma, Arial; font-size: 13px; }
+QFrame#topbar { background: #ffffff; border-bottom: 1px solid #e2e8f0; }
+QLabel { background: transparent; }
+QLabel#fieldLabel { color: #334155; font-weight: bold; }
+QPushButton { background: #1d4ed8; color: #ffffff; border: none; border-radius: 9px; padding: 5px 12px; font-weight: bold; }
+QPushButton[kind="gray"] { background: #eef2f7; color: #0f172a; border: 1px solid #cbd5e1; }
+QPushButton[kind="gray"]:hover { background: #e2e8f0; }
+QPushButton[kind="seg"] { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 8px; padding: 5px 12px; font-weight: bold; }
+QPushButton[kind="seg"]:checked { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; }
+QToolTip { background-color: #0f2547; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
+"""
+
+_TOPBAR_DARK = """
+QWidget { color: #f8fafc; font-family: "@FONT@", "Cairo", "Segoe UI", Tahoma, Arial; font-size: 13px; }
+QFrame#topbar { background: #0f172a; border-bottom: 1px solid #1e293b; }
+QLabel { background: transparent; }
+QLabel#fieldLabel { color: #cbd5e1; font-weight: bold; }
+QPushButton { background: #2563eb; color: #ffffff; border: none; border-radius: 9px; padding: 5px 12px; font-weight: bold; }
+QPushButton[kind="gray"] { background: #1e293b; color: #f1f5f9; border: 1px solid #334155; }
+QPushButton[kind="gray"]:hover { background: #283548; }
+QPushButton[kind="seg"] { background: #162238; color: #e2e8f0; border: 1px solid #2b3c58; border-radius: 8px; padding: 5px 12px; font-weight: bold; }
+QPushButton[kind="seg"]:checked { background: #2563eb; color: #ffffff; border-color: #3b82f6; }
+QToolTip { background-color: #0f172a; color: #ffffff; border: 1px solid #d4a017; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; font-weight: bold; }
+"""
+
+
+def _sheet_for_target(target: QWidget, dark: bool, font_fam: str, full_style: str) -> str:
+    oname = target.objectName()
+    if oname == "sidebarBox":
+        return _SIDEBAR_DARK if dark else _SIDEBAR_LIGHT
+    if oname == "topbar":
+        return (_TOPBAR_DARK if dark else _TOPBAR_LIGHT).replace("@FONT@", font_fam)
+    return full_style
+
+
 def apply_scoped_style(target: QWidget | None, dark: bool) -> None:
-    """تطبيق الـ stylesheet وتكييف الألوان على جزء واحد فقط (شريط علوي أو قائمة جانبية أو الصفحة النشطة أو نافذة حوارية)."""
+    """تطبيق الـ stylesheet وتكييف كل عناصر الجزء (بما فيها المخفية كالفلاتر) في مرور cascade واحد بلا أي بقايا من الثيم السابق."""
     if target is None:
         return
     from . import ui
@@ -483,13 +539,13 @@ def apply_scoped_style(target: QWidget | None, dark: bool) -> None:
     was_enabled = target.updatesEnabled()
     target.setUpdatesEnabled(False)
     try:
+        # تكييف الأبناء قبل تطبيق stylesheet الحاوية يقلّص الـ cascade إلى مرور واحد ويشمل العناصر المخفية (الفلاتر/التبويبات)
+        target.setProperty("_is_style_root", True)
+        retheme_widget_tree(target, dark, visible_only=False)
         if need_sheet:
-            # تجنّب استدعاء _harmonize_widget على الـ stylesheet الكامل الخاص بالصفحة/الحاوية
-            target.setProperty("_is_style_root", True)
-            target.setStyleSheet(ui.STYLE)
+            target.setStyleSheet(_sheet_for_target(target, dark, font_fam, ui.STYLE))
             target.setProperty("_sheet_dark", dark)
             target.setProperty("_sheet_font", font_fam)
-        retheme_widget_tree(target, dark, visible_only=True)
     finally:
         target.setUpdatesEnabled(was_enabled)
         target.update()
@@ -506,17 +562,23 @@ def apply_to_window(win: QWidget, dark: bool) -> None:
             win.setProperty("_light_qss", None)
             if win.styleSheet():
                 win.setStyleSheet("")
+            bg_col = QColor("#0b1220" if dark else "#f3f5f9")
             cw = win.centralWidget()
             if cw is not None:
                 if cw.styleSheet():
                     cw.setStyleSheet("")
                 cw.setAutoFillBackground(True)
                 pal = cw.palette()
-                pal.setColor(QPalette.ColorRole.Window, QColor("#0b1220" if dark else "#f3f5f9"))
+                pal.setColor(QPalette.ColorRole.Window, bg_col)
                 cw.setPalette(pal)
             topbar = win.findChild(QWidget, "topbar")
             sidebar = win.findChild(QWidget, "sidebarBox")
             stack = getattr(win, "stack", None)
+            if isinstance(stack, QStackedWidget):
+                stack.setAutoFillBackground(True)
+                spal = stack.palette()
+                spal.setColor(QPalette.ColorRole.Window, bg_col)
+                stack.setPalette(spal)
             cur_page = stack.currentWidget() if isinstance(stack, QStackedWidget) else None
             if topbar is not None or sidebar is not None or cur_page is not None:
                 for part in (topbar, sidebar, cur_page):
@@ -546,7 +608,7 @@ class _ThemePolishFilter(QObject):
                 if (obj.property("_sheet_dark") is not _DARK_ENABLED) or (obj.property("_sheet_font") != font_fam):
                     apply_scoped_style(obj, _DARK_ENABLED)
                 elif obj.property("_themed_dark") is not _DARK_ENABLED:
-                    retheme_widget_tree(obj, _DARK_ENABLED, visible_only=True)
+                    retheme_widget_tree(obj, _DARK_ENABLED, visible_only=False)
             elif obj.property("_themed_dark") is not _DARK_ENABLED:
                 if obj.objectName() in ("pcard", "card", "page", "filterGroup", "viewAsBanner", "accountCard", "personCard", "branchCard", "positionsCard"):
                     _PENDING_RETHEME.append(obj)
