@@ -89,9 +89,14 @@ class InfoCard(QFrame):
         lay.addWidget(self.caption); lay.addWidget(self.value, 1)
 
     def set_value(self, text: str, muted: bool = False, tooltip: str = "") -> None:
+        from . import theme
         self.value.setText(text)
         color = MUTED if muted else self.value_color
-        self.value.setStyleSheet(f"QLabel {{ font-size: 13px; font-weight: bold; background: transparent; border: none; color: {color}; }}")
+        light_css = f"QLabel {{ font-size: 13px; font-weight: bold; background: transparent; border: none; color: {color}; }}"
+        self.value.setProperty("_light_qss", light_css)
+        dark = theme.is_dark()
+        self.value.setProperty("_themed_dark", dark)
+        self.value.setStyleSheet(theme.transform_inline_qss(light_css) if dark else light_css)
         self.value.setToolTip(tooltip or text)
 
 
@@ -134,7 +139,12 @@ class ChipsCard(QFrame):
         self.updateGeometry()
 
     def _add(self, text: str, css: str) -> None:
-        chip = QLabel(text); chip.setStyleSheet(css)
+        from . import theme
+        chip = QLabel(text)
+        chip.setProperty("_light_qss", css)
+        dark = theme.is_dark()
+        chip.setProperty("_themed_dark", dark)
+        chip.setStyleSheet(theme.transform_inline_qss(css) if dark else css)
         chip.setFixedHeight(self.CHIP_H)
         chip.setToolTip(text)
         chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)

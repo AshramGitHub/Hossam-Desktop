@@ -5175,9 +5175,9 @@ class MainWindow(QMainWindow):
         )
         self.account_warn.setVisible(False)
         self.account_warnings: list[str] = []
-        self.btn_theme_top = make_button("🌙", self._toggle_theme, "gray")
-        self.btn_theme_top.setToolTip("التبديل بين الوضع الليلي (Night Mode) والوضع النهاري")
-        self.btn_theme_top.setFixedSize(36, 32)
+        self.btn_theme_top = make_button("☀️🌙", self._toggle_theme, "gray")
+        self.btn_theme_top.setToolTip("التبديل بين الوضع النهاري والوضع الليلي (Night Mode)")
+        self.btn_theme_top.setFixedSize(56, 32)
         self.btn_online = make_button("🟢 1", self._show_online_popup, "gray")
         self.btn_online.setToolTip("الحسابات المتصلة الآن على البرنامج (اضغط أو قف للعرض)")
         self.btn_online.setFixedHeight(32)
@@ -5546,7 +5546,12 @@ class MainWindow(QMainWindow):
         return sessions
 
     def _sync_theme_button(self, dark: bool) -> None:
-        self.btn_theme_top.setText("☀️" if dark else "🌙")
+        self.btn_theme_top.setText("☀️🌙")
+        self.btn_theme_top.setToolTip(
+            "الوضع الحالي: ليلي (Night Mode) — اضغط للتحويل إلى الوضع النهاري"
+            if dark else
+            "الوضع الحالي: نهاري — اضغط للتحويل إلى الوضع الليلي (Night Mode)"
+        )
 
     @safe
     def _toggle_theme(self) -> None:

@@ -8,7 +8,7 @@ import re
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPalette
-from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QTableWidget, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QStackedWidget, QTableWidget, QWidget
 
 _DARK_ENABLED = False
 _FILTER: _ThemePolishFilter | None = None
@@ -156,6 +156,8 @@ _FG_MAP = {
 
 _CELL_BG_MAP = {
     "#ffffff": "#131d31",
+    "#f8fffb": "#10231c",
+    "#f4fdf7": "#10231c",
     "#f8fafc": "#18243a",
     "#eff6ff": "#1a2f54",
     "#dbeafe": "#1e3a6d",
@@ -169,11 +171,33 @@ _CELL_BG_MAP = {
     "#e2e8f0": "#1e293b",
 }
 
+_BG_MAP["#f8fffb"] = "#10231c"
+_BG_MAP["#f4fdf7"] = "#10231c"
+_BG_MAP["#f0f9ff"] = "#11223a"
+_BG_MAP["#faf5ff"] = "#211936"
+
 _PROP_RE = re.compile(
     r"(?P<prop>background-color|background|border-color|border-top|border-bottom|border-left|border-right|border|color)"
     r"\s*:\s*(?P<val>[^;{}]+)",
     re.IGNORECASE,
 )
+_HEX_RE = re.compile(r"#[0-9a-fA-F]{6}(?![0-9a-fA-F])")
+_WHITE_WORD_RE = re.compile(r"\bwhite\b", re.IGNORECASE)
+
+
+def _auto_dark_bg(hx: str) -> str:
+    """إذا كان لون الخلفية فاتحًا جدًا وغير مدرج في _BG_MAP، يحوّله تلقائيًا لخلفية داكنة متناسقة."""
+    r, g, b = int(hx[1:3], 16), int(hx[3:5], 16), int(hx[5:7], 16)
+    lum = (299 * r + 587 * g + 114 * b) / 1000.0
+    if lum < 210:
+        return hx
+    if g > r + 4 and g >= b:
+        return "#10231c"
+    if r > g + 8 and r > b + 8:
+        return "#2a161b"
+    if r > b + 12 and g > b + 10:
+        return "#2b2110"
+    return "#131d31"
 
 
 def is_dark() -> bool:
@@ -191,31 +215,45 @@ def adapt_bg(color: str) -> str:
     """يحوّل لون خلفية فاتح إلى لون داكن متناسق في الوضع الليلي (ويتركه كما هو في النهاري)."""
     if not _DARK_ENABLED or not color:
         return color
-    return _CELL_BG_MAP.get(color.strip().lower(), _BG_MAP.get(color.strip().lower(), color))
+    low = color.strip().lower()
+    if low in _CELL_BG_MAP:
+        return _CELL_BG_MAP[low]
+    if low in _BG_MAP:
+        return _BG_MAP[low]
+    if len(low) == 7 and low.startswith("#"):
+        return _auto_dark_bg(low)
+    return color
 
 
 def _map_qss_color(prop: str, val: str) -> str:
     p = prop.lower()
     if p in ("background", "background-color"):
-        table = _BG_MAP
-    elif p.startswith("border"):
-        table = _BORDER_MAP
-    else:
-        table = _FG_MAP
-    out = val
-    for src, dst in table.items():
-        if src.startswith("#"):
-            out = re.sub(re.escape(src) + r"(?![0-9a-fA-F])", dst, out, flags=re.IGNORECASE)
-        else:
-            out = re.sub(r"\b" + re.escape(src) + r"\b", dst, out, flags=re.IGNORECASE)
-    return out
+        def _rep_bg(m: re.Match) -> str:
+            hx = m.group(0).lower()
+            return _BG_MAP.get(hx) or _auto_dark_bg(hx)
+        out = _HEX_RE.sub(_rep_bg, val)
+        if "white" in out.lower():
+            out = _WHITE_WORD_RE.sub("#131d31", out)
+        return out
+    if p.startswith("border"):
+        return _HEX_RE.sub(lambda m: _BORDER_MAP.get(m.group(0).lower(), m.group(0)), val)
+    return _HEX_RE.sub(lambda m: _FG_MAP.get(m.group(0).lower(), m.group(0)), val)
+
+
+_QSS_CACHE: dict[str, str] = {}
 
 
 def transform_inline_qss(qss: str) -> str:
-    """يحوّل الألوان النهارية داخل inline stylesheet إلى ألوان ليلية متناسقة دون الإضرار بالـ gradients أو ألوان التمييز."""
+    """يحوّل الألوان النهارية داخل inline stylesheet إلى ألوان ليلية متناسقة (مع كاش فوري للسرعة)."""
     if not qss:
         return qss
-    return _PROP_RE.sub(lambda m: f"{m.group('prop')}: {_map_qss_color(m.group('prop'), m.group('val'))}", qss)
+    cached = _QSS_CACHE.get(qss)
+    if cached is not None:
+        return cached
+    res = _PROP_RE.sub(lambda m: f"{m.group('prop')}: {_map_qss_color(m.group('prop'), m.group('val'))}", qss)
+    if len(_QSS_CACHE) < 1024:
+        _QSS_CACHE[qss] = res
+    return res
 
 
 _ROLE_ORIG_BG = int(Qt.ItemDataRole.UserRole) + 91
@@ -230,18 +268,20 @@ def _harmonize_item(it, dark: bool) -> bool:
         bg = it.background()
         if bg.style() != 0 and bg.color().isValid():
             hx = bg.color().name().lower()
-            if hx in _CELL_BG_MAP:
+            mapped = _CELL_BG_MAP.get(hx)
+            if mapped:
                 if it.data(_ROLE_ORIG_BG) is None:
                     it.setData(_ROLE_ORIG_BG, hx)
-                it.setBackground(QBrush(QColor(_CELL_BG_MAP[hx])))
+                it.setBackground(QBrush(QColor(mapped)))
                 changed = True
         fg = it.foreground()
         if fg.style() != 0 and fg.color().isValid():
             hx = fg.color().name().lower()
-            if hx in _FG_MAP:
+            mapped = _FG_MAP.get(hx)
+            if mapped:
                 if it.data(_ROLE_ORIG_FG) is None:
                     it.setData(_ROLE_ORIG_FG, hx)
-                it.setForeground(QBrush(QColor(_FG_MAP[hx])))
+                it.setForeground(QBrush(QColor(mapped)))
                 changed = True
     else:
         orig_bg = it.data(_ROLE_ORIG_BG)
@@ -259,6 +299,8 @@ def _harmonize_item(it, dark: bool) -> bool:
 
 def _harmonize_widget(w: QWidget, dark: bool) -> None:
     if isinstance(w, QMainWindow) or w.objectName() in ("lockOverlay", "lockHdr", "brandBox", "sidebarBox", "sidebar"):
+        return
+    if w.property("_themed_dark") is dark:
         return
     cur = w.styleSheet()
     orig = w.property("_light_qss")
@@ -304,29 +346,63 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
                     if _harmonize_item(w.item(r, c), dark):
                         touched = True
             w.setProperty("_has_dark_cells", bool(dark and touched))
+    w.setProperty("_themed_dark", dark)
 
 
-def retheme_widget_tree(root: QWidget, dark: bool) -> None:
+def retheme_widget_tree(root: QWidget, dark: bool, visible_only: bool = False) -> None:
     if root is None:
         return
     was_enabled = root.updatesEnabled()
     root.setUpdatesEnabled(False)
     try:
-        _harmonize_widget(root, dark)
-        for child in root.findChildren(QWidget):
-            _harmonize_widget(child, dark)
+        stack = [root]
+        while stack:
+            w = stack.pop()
+            if visible_only and w is not root and w.isHidden():
+                continue
+            _harmonize_widget(w, dark)
+            for ch in w.children():
+                if isinstance(ch, QWidget):
+                    stack.append(ch)
     finally:
         root.setUpdatesEnabled(was_enabled)
         root.update()
 
 
+_PENDING_RETHEME: list[QWidget] = []
+_RETHEME_SCHEDULED = False
+
+
+def _flush_pending_retheme() -> None:
+    global _RETHEME_SCHEDULED
+    _RETHEME_SCHEDULED = False
+    batch = list(_PENDING_RETHEME)
+    _PENDING_RETHEME.clear()
+    seen: set[int] = set()
+    for w in batch:
+        wid = id(w)
+        if wid in seen:
+            continue
+        seen.add(wid)
+        try:
+            if w.isVisible() and w.property("_themed_dark") is not _DARK_ENABLED:
+                retheme_widget_tree(w, _DARK_ENABLED, visible_only=True)
+        except RuntimeError:
+            pass
+
+
 class _ThemePolishFilter(QObject):
-    """فلتر خفيف يضمن تكييف أي نافذة أو بطاقة أو جدول يُفتح أو يُحدَّث أثناء تفعيل الوضع الليلي."""
+    """فلتر خفيف بدفعة موحّدة (batched) يضمن تكييف أي نافذة أو صفحة أو بطاقة تظهر لاحقًا مع الوضع الحالي (ليلي أو نهاري)."""
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if _DARK_ENABLED and event.type() == QEvent.Type.Show and isinstance(obj, QWidget):
-            if obj.isWindow() or obj.objectName() in ("pcard", "card", "page", "filterGroup", "viewAsBanner", "accountCard"):
-                QTimer.singleShot(0, obj, lambda w=obj: retheme_widget_tree(w, True) if _DARK_ENABLED else None)
+        global _RETHEME_SCHEDULED
+        if event.type() == QEvent.Type.Show and isinstance(obj, QWidget):
+            if obj.property("_themed_dark") is not _DARK_ENABLED:
+                if obj.isWindow() or isinstance(obj.parent(), QStackedWidget) or obj.objectName() in ("pcard", "card", "page", "filterGroup", "viewAsBanner", "accountCard", "personCard", "branchCard", "positionsCard"):
+                    _PENDING_RETHEME.append(obj)
+                    if not _RETHEME_SCHEDULED:
+                        _RETHEME_SCHEDULED = True
+                        QTimer.singleShot(0, _flush_pending_retheme)
         return False
 
 
@@ -357,7 +433,7 @@ def _theme_state_key() -> str:
 
 
 def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
-    """تبديل الوضع الليلي/النهاري فورًا بدون تهنيج على التطبيق بالكامل وحفظ تفضيل الحساب الحالي."""
+    """تبديل الوضع الليلي/النهاري فورًا بدون تهنيج على العناصر المرئية مع تكييف تلقائي كسول للصفحات المخفية عند فتحها."""
     global _DARK_ENABLED, _FILTER
     _DARK_ENABLED = bool(dark)
     from . import ui
@@ -369,7 +445,7 @@ def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
         _apply_palette(target_app, _DARK_ENABLED)
     ui.STYLE = ui.build_style(ui.APP_FONT_FAMILY)
     if target_app is not None:
-        wins = list(target_app.topLevelWidgets())
+        wins = [w for w in target_app.topLevelWidgets() if w.isVisible()]
         for w in wins:
             w.setUpdatesEnabled(False)
         try:
@@ -380,7 +456,7 @@ def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
                         w.setStyleSheet("")
             target_app.setStyleSheet(ui.STYLE)
             for w in wins:
-                retheme_widget_tree(w, _DARK_ENABLED)
+                retheme_widget_tree(w, _DARK_ENABLED, visible_only=True)
         finally:
             for w in wins:
                 w.setUpdatesEnabled(True)
