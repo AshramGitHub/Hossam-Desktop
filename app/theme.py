@@ -297,6 +297,53 @@ def _harmonize_item(it, dark: bool) -> bool:
     return changed
 
 
+_THEME_GEN = 0
+
+
+def _harmonize_table_rows(w: QTableWidget, dark: bool, rows, gen: int) -> bool:
+    if gen != _THEME_GEN:
+        return False
+    m = w.model()
+    wb = w.blockSignals(True)
+    mb = m.blockSignals(True) if m is not None else False
+    touched = False
+    try:
+        cols = w.columnCount()
+        for r in rows:
+            for c in range(cols):
+                if _harmonize_item(w.item(r, c), dark):
+                    touched = True
+    finally:
+        if m is not None:
+            m.blockSignals(mb)
+        w.blockSignals(wb)
+    return touched
+
+
+def _schedule_table_rest(w: QTableWidget, dark: bool, pending_rows: list[int], gen: int) -> None:
+    if not pending_rows or gen != _THEME_GEN:
+        return
+    chunk, rest = pending_rows[:150], pending_rows[150:]
+
+    def _step() -> None:
+        if gen != _THEME_GEN:
+            return
+        try:
+            if _harmonize_table_rows(w, dark, chunk, gen):
+                if dark:
+                    w.setProperty("_has_dark_cells", True)
+            if rest:
+                _schedule_table_rest(w, dark, rest, gen)
+            else:
+                if not dark:
+                    w.setProperty("_has_dark_cells", False)
+                w.viewport().update()
+        except RuntimeError:
+            pass
+
+    QTimer.singleShot(0, _step)
+
+
 def _harmonize_widget(w: QWidget, dark: bool) -> None:
     if isinstance(w, QMainWindow) or w.objectName() in ("lockOverlay", "lockHdr", "brandBox", "sidebarBox", "sidebar"):
         return
@@ -333,19 +380,46 @@ def _harmonize_widget(w: QWidget, dark: bool) -> None:
 
     if isinstance(w, QListWidget) and w.objectName() != "sidebar":
         if dark or w.property("_has_dark_cells"):
+            m = w.model()
+            wb = w.blockSignals(True)
+            mb = m.blockSignals(True) if m is not None else False
             touched = False
-            for i in range(w.count()):
-                if _harmonize_item(w.item(i), dark):
-                    touched = True
+            try:
+                for i in range(w.count()):
+                    if _harmonize_item(w.item(i), dark):
+                        touched = True
+            finally:
+                if m is not None:
+                    m.blockSignals(mb)
+                w.blockSignals(wb)
             w.setProperty("_has_dark_cells", bool(dark and touched))
+            w.viewport().update()
     elif isinstance(w, QTableWidget):
         if dark or w.property("_has_dark_cells"):
-            touched = False
-            for r in range(w.rowCount()):
-                for c in range(w.columnCount()):
-                    if _harmonize_item(w.item(r, c), dark):
-                        touched = True
-            w.setProperty("_has_dark_cells", bool(dark and touched))
+            rc = w.rowCount()
+            if rc <= 120:
+                touched = _harmonize_table_rows(w, dark, range(rc), _THEME_GEN)
+                w.setProperty("_has_dark_cells", bool(dark and touched))
+                w.viewport().update()
+            else:
+                vp = w.viewport()
+                first = w.rowAt(0)
+                if first < 0:
+                    first = 0
+                last = w.rowAt(max(0, vp.height() - 1))
+                if last < 0:
+                    last = min(rc - 1, first + 40)
+                lo = max(0, first - 20)
+                hi = min(rc, last + 25)
+                touched = _harmonize_table_rows(w, dark, range(lo, hi), _THEME_GEN)
+                if dark and touched:
+                    w.setProperty("_has_dark_cells", True)
+                w.viewport().update()
+                rest = list(range(0, lo)) + list(range(hi, rc))
+                if rest:
+                    _schedule_table_rest(w, dark, rest, _THEME_GEN)
+                elif not dark:
+                    w.setProperty("_has_dark_cells", False)
     w.setProperty("_themed_dark", dark)
 
 
@@ -434,8 +508,9 @@ def _theme_state_key() -> str:
 
 def set_dark_mode(dark: bool, app: QApplication | None = None) -> bool:
     """تبديل الوضع الليلي/النهاري فورًا بدون تهنيج على العناصر المرئية مع تكييف تلقائي كسول للصفحات المخفية عند فتحها."""
-    global _DARK_ENABLED, _FILTER
+    global _DARK_ENABLED, _FILTER, _THEME_GEN
     _DARK_ENABLED = bool(dark)
+    _THEME_GEN += 1
     from . import ui
     target_app = app or QApplication.instance()
     if target_app is not None:

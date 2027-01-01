@@ -2887,6 +2887,9 @@ class CorrespondenceDialog(QDialog):
             data["received_time"] = (self.received_time.time().toPython().replace(second=0, microsecond=0)
                                      if self.received_time_on.isChecked() else None)
         targets = self._sel(self.branches, self.departments, self.officers, self.positions)       # كل مستلم جديد يدخل التوزيع الإلكتروني تلقائيًا
+        if not self.cid and not any(targets.get(k) for k in ("branch", "department", "person", "position")):
+            label = "الإشارة" if self.kind == "signal" else "المكاتبة"
+            return warn(self, f"يجب تحديد مستلمين في التوزيع الإلكتروني (فرع أو قسم أو ضابط أو عمل إضافي) قبل إضافة {label}.")
         tasks = ({"present": self._sel(self.pres_branches, self.pres_departments, self.pres_officers, self.pres_positions),
                   "response": self._sel(self.resp_branches, self.resp_departments, self.resp_officers, self.resp_positions) if needs
                   else {"branch": [], "department": [], "person": [], "position": []}} if incoming else None)
@@ -5175,9 +5178,9 @@ class MainWindow(QMainWindow):
         )
         self.account_warn.setVisible(False)
         self.account_warnings: list[str] = []
-        self.btn_theme_top = make_button("☀️🌙", self._toggle_theme, "gray")
-        self.btn_theme_top.setToolTip("التبديل بين الوضع النهاري والوضع الليلي (Night Mode)")
-        self.btn_theme_top.setFixedSize(56, 32)
+        self.btn_theme_top = make_button("🌙", self._toggle_theme, "gray")
+        self.btn_theme_top.setToolTip("الوضع الحالي: نهاري — اضغط للتحويل إلى الوضع الليلي (Night Mode)")
+        self.btn_theme_top.setFixedSize(36, 32)
         self.btn_online = make_button("🟢 1", self._show_online_popup, "gray")
         self.btn_online.setToolTip("الحسابات المتصلة الآن على البرنامج (اضغط أو قف للعرض)")
         self.btn_online.setFixedHeight(32)
@@ -5204,11 +5207,8 @@ class MainWindow(QMainWindow):
         self.bell.setFixedHeight(32); self.bell.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         row1 = QHBoxLayout(); row1.setSpacing(6)
         row1.addWidget(self.account_strip, 1); row1.addWidget(self.account_warn); row1.addWidget(self.btn_online); row1.addWidget(self.btn_theme_top); row1.addWidget(self.btn_refresh_top); row1.addWidget(self.btn_lock_top); row1.addWidget(self.bell)
-        row1.setAlignment(self.btn_online, Qt.AlignmentFlag.AlignVCenter)
-        row1.setAlignment(self.btn_theme_top, Qt.AlignmentFlag.AlignVCenter)
-        row1.setAlignment(self.btn_refresh_top, Qt.AlignmentFlag.AlignVCenter)
-        row1.setAlignment(self.btn_lock_top, Qt.AlignmentFlag.AlignVCenter)
-        row1.setAlignment(self.bell, Qt.AlignmentFlag.AlignVCenter)
+        for _top_btn in (self.account_warn, self.btn_online, self.btn_theme_top, self.btn_refresh_top, self.btn_lock_top, self.bell):
+            row1.setAlignment(_top_btn, Qt.AlignmentFlag.AlignTop)
         scope_box = QFrame(); scope_box.setObjectName("scopeBox")                    # بدون إطار مزدوج حول SegmentBar
         scope_box.setStyleSheet("QFrame#scopeBox { background: transparent; border: none; }")
         sb = QHBoxLayout(scope_box); sb.setContentsMargins(0, 2, 0, 0); sb.addWidget(self.scope)
@@ -5546,7 +5546,7 @@ class MainWindow(QMainWindow):
         return sessions
 
     def _sync_theme_button(self, dark: bool) -> None:
-        self.btn_theme_top.setText("☀️🌙")
+        self.btn_theme_top.setText("☀️" if dark else "🌙")
         self.btn_theme_top.setToolTip(
             "الوضع الحالي: ليلي (Night Mode) — اضغط للتحويل إلى الوضع النهاري"
             if dark else
