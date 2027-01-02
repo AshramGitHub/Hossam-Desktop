@@ -65,6 +65,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
+copy /y "Start_Program.vbs" "dist\CorrespondenceSystem\" >nul
+if exist "app\resources\app.ico" copy /y "app\resources\app.ico" "dist\CorrespondenceSystem\app.ico" >nul
 copy /y "create_shortcut.bat" "dist\CorrespondenceSystem\" >nul
 copy /y "create_shortcut.ps1" "dist\CorrespondenceSystem\" >nul
 copy /y "PORTABLE_README.txt" "dist\CorrespondenceSystem\" >nul
@@ -72,11 +74,19 @@ if exist "دليل_المستخدم.md" copy /y "دليل_المستخدم.md" "
 
 echo.
 echo ============================================
-echo   DONE!
-echo   A folder named CorrespondenceSystem will open now.
-echo   Copy that whole folder to any computer.
-echo   Then double-click CorrespondenceSystem.exe inside it,
-echo   or run create_shortcut.bat ONCE to get a desktop icon.
+echo   BUILD DONE!
 echo ============================================
+set "DO_PUB="
+set /p "DO_PUB=Publish this update to the Server now (works while users are online)? [Y/N, default=Y]: "
+if /i "%DO_PUB%"=="" set "DO_PUB=Y"
+if /i "%DO_PUB%"=="Y" (
+  call "%~dp0publish_update.bat" "" --nopause
+  pause
+  exit /b 0
+)
+
+echo.
+echo   A folder named CorrespondenceSystem will open now.
+echo   Copy that whole folder to any computer, then run create_shortcut.bat ONCE.
 explorer "dist\CorrespondenceSystem"
 pause
