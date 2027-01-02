@@ -87,7 +87,7 @@
 
 - دعم فتح البرنامج من الأجهزة ذات الصلاحيات المقيدة على السيرفر (`app/migrations.py` و`app/database.py` و`app/services.py` و`app/ui.py`): (1) إضافة فحص قراءة فقط `migrations.is_up_to_date(DB_PATH)` لتخطّي عمليات الكتابة/الترحيل/الـ DDL عند الفتح طالما القاعدة محدّثة؛ (2) تحويل كتابة ملفات `logs` و`ui_state` تلقائيًا إلى `%LOCALAPPDATA%\CorrespondenceSystem\` على جهاز المستخدم إذا كان مجلد البرنامج على السيرفر Read-Only؛ (3) التعامل المرن مع `PermissionError` في `_NetworkLock` و`DATA_DIR.mkdir` و`PRAGMA journal_mode` و`astore.try_config()` دون تعطيل التشغيل.
 
-- نظام التحديث على السيرفر بدون إغلاق الأجهزة المفتوحة (Zero-Downtime Updates): إضافة `CORRESPONDENCE_APP_ROOT` في `app/database.py` + مشغّل صامت ثابت `Start_Program.vbs` (يُربط به اختصار الديسكتوب مرة واحدة للأبد عبر `create_shortcut.bat`/`create_shortcut.ps1` بأيقونة المركب ودعم Read-Only) + دمج النشر الأوتوماتيكي مباشرة داخل `build_exe.bat` مع حفظ مسار السيرفر تلقائيًا في `.server_target.txt` داخل `publish_update.bat` دون لمس `data\` أو `logs\` أو `storage.json` أو الملفات المفتوحة.
+- نظام التحديث على السيرفر بدون إغلاق الأجهزة المفتوحة (Zero-Downtime Updates): إضافة `CORRESPONDENCE_APP_ROOT` في `app/database.py` + مشغّل صامت ثابت `Start_Program.vbs` (يُربط به اختصار الديسكتوب مرة واحدة للأبد عبر `create_shortcut.bat`/`create_shortcut.ps1` بأيقونة المركب ودعم Read-Only) + أداة التحديث الأوفلاين `Install_Update_To_Server.bat` (تُنسخ تلقائيًا داخل `dist\CorrespondenceSystem\` عند تشغيل `build_exe.bat` لتنفيذها من الفلاشة على السيرفر الأوفلاين بسحب مجلد السيرفر مرة واحدة وحفظه في `%LOCALAPPDATA%` بدون لمس `data\` أو `logs\` أو `storage.json` أو الملفات المفتوحة).
 
 
 
