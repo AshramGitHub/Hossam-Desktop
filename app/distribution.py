@@ -223,17 +223,23 @@ def open_and_confirm(kind: str, record_id: int) -> dict:
     for att in atts:
         _open_target(att)
     confirmed = []
+    readonly_skip = False
     for tt, tid in pending:
         try:
             confirm_distribution(kind, record_id, tt, tid)
         except AppError:                      # أُكِّد للتو من حساب آخر (نفس الفرع/العمل الإضافي): المتابعة مكتملة بأي حال
             continue
+        except Exception as e:                # noqa: BLE001 — جهاز بصلاحية قراءة فقط على السيرفر: المرفق فُتح بنجاح بدون رسالة خطأ
+            if isinstance(e, PermissionError) or "readonly" in str(e).lower() or "read-only" in str(e).lower():
+                readonly_skip = True
+                break
+            raise
         with Session() as s:
             obj = s.get(_NAME_MODELS[tt], tid)
             confirmed.append(getattr(obj, "label", None) or (obj.name if obj else "(محذوف)"))
     _SESSION_OPENED_ATTS.pop((me.id, kind, record_id), None)
     return {"opened": names[0] if len(names) == 1 else "، ".join(names), "opened_count": len(names),
-            "confirmed": confirmed, "already": not pending}
+            "confirmed": confirmed, "already": not pending, "readonly_skip": readonly_skip}
 
 
 def confirm_distribution(kind: str, record_id: int, target_type: str, target_id: int) -> dict:

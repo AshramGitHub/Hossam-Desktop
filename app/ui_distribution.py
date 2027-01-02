@@ -90,7 +90,7 @@ class DistributionGroupCard(QFrame):
     وتفتح بزر «المستلمون» لعرض التفاصيل (بالأسماء والجدول والأزرار)."""
     COLS = ["المستلم", "الحالة", "تاريخ الإضافة", "تأكيد الاطلاع", "الحساب المؤكِّد", "مدة الانتظار"]
 
-    def __init__(self, group: dict, expanded: bool = False, on_change=None, view_as: bool = False):
+    def __init__(self, group: dict, expanded: bool = False, on_change=None, view_as: bool = False, notes: list[dict] | None = None):
         super().__init__()
         self.group, self.filled, self.on_change, self.view_as = group, False, on_change or (lambda: None), view_as
         self.key = (group["kind"], group["record_id"])
@@ -128,8 +128,12 @@ class DistributionGroupCard(QFrame):
         if delay:
             late = QLabel(delay); late.setStyleSheet(f"color: {LATE_RED}; font-weight: bold; background: transparent;")
             top.addWidget(late)
-        from . import dist_notes as dn
-        rec_notes = dn.visible_notes_for_record(group["kind"], group["record_id"], honor_view_as=True)
+        if notes is None:
+            from . import dist_notes as dn
+            rec_notes = dn.visible_notes_for_record(group["kind"], group["record_id"], honor_view_as=True)
+        else:
+            rec_notes = notes
+        self._rec_notes = rec_notes
         pending_notes = sum(1 for n in rec_notes if not n["all_confirmed"])
         self.notes_box: QFrame | None = None
         self.notes_toggle: QPushButton | None = None
@@ -158,11 +162,8 @@ class DistributionGroupCard(QFrame):
         stats = QLabel("  |  ".join(f'<span style="color:{col}; font-weight:bold;">{text}</span>' for text, col in parts))
         stats.setTextFormat(Qt.TextFormat.RichText); stats.setStyleSheet("background: transparent; font-size: 13px;")
         lay = QVBoxLayout(self); lay.setContentsMargins(12, 6, 12, 6); lay.setSpacing(4)
-        lay.addWidget(self.head)                             # كارت مختصر: سطر واحد (المستلمون والملاحظات يفتح كل منهما بزر مستقل)
-        if rec_notes:
-            self.notes_box = self._build_notes_box(rec_notes)
-            self.notes_box.setVisible(False)
-            lay.addWidget(self.notes_box)
+        self._card_lay = lay
+        lay.addWidget(self.head)                             # كارت مختصر: سطر واحد (المستلمون والملاحظات يفتح كل منهما بزر مستقل؛ وبناء الملاحظات عند الفتح فقط)
         self.body = QWidget(); self.body.setVisible(False)
         self.body_lay = QVBoxLayout(self.body); self.body_lay.setContentsMargins(0, 4, 0, 0)
         self.body_lay.addWidget(stats)
@@ -176,6 +177,12 @@ class DistributionGroupCard(QFrame):
             self.toggle.setChecked(True)
 
     def _set_notes_open(self, on: bool) -> None:
+        if on and self.notes_box is None and self._rec_notes:
+            self.notes_box = self._build_notes_box(self._rec_notes)
+            self._card_lay.insertWidget(1, self.notes_box)
+            from . import theme
+            if theme.is_dark():
+                theme.retheme_widget_tree(self.notes_box)
         if self.notes_box is not None:
             self.notes_box.setVisible(on)
         if self.notes_toggle is not None:
@@ -281,6 +288,9 @@ class DistributionGroupCard(QFrame):
         if res.get("confirmed"):
             from .ui import toast
             toast(win, "تم فتح المرفق وتأكيد الاطلاع تلقائيًا")
+        elif res.get("readonly_skip"):
+            from .ui import toast
+            toast(win, "تم فتح المرفق (وضع القراءة فقط: لم يُسجَّل التأكيد لعدم وجود صلاحية كتابة على السيرفر)", "info")
         QTimer.singleShot(0, on_change)
 
     def _set_open(self, on: bool) -> None:
@@ -443,7 +453,7 @@ class DistributionGroupCard(QFrame):
 class ElectronicDistributionsPage(QWidget):
     """«التوزيعات الإلكترونية»: صفحة مستقلة لكل الأدوار. المدير يرى الكل، والمحرر/المشاهد نطاقهما فقط (الحماية في distribution.electronic_page).
     تجميع بحسب السجل، مؤشرات ونسب، فلاتر عملية، وسجل زمني للمساءلة."""
-    PAGE = 40
+    PAGE = 20
 
     def __init__(self, embedded: bool = False, initial_status: str = "active"):
         super().__init__()
@@ -598,12 +608,24 @@ class ElectronicDistributionsPage(QWidget):
             empty.setStyleSheet("font-size: 18px; color: #64748b; padding: 60px;")
             self.body.addWidget(empty); self.body.addStretch(1)
             return
-        for g in groups[:self.limit]:
-            self.body.addWidget(DistributionGroupCard(g, expanded=(g["kind"], g["record_id"]) in keep, on_change=self.refresh,
-                                                      view_as=bool(data.get("view_as"))))
-        if len(groups) > self.limit:
-            self.body.addWidget(make_button(f"عرض المزيد ({len(groups) - self.limit})", self._more, "gray"))
-        self.body.addStretch(1)
+        page_groups = groups[:self.limit]
+        from . import dist_notes as dn, theme
+        notes_map = dn.visible_notes_for_records([(g["kind"], g["record_id"]) for g in page_groups], honor_view_as=True)
+        self.scroll.setUpdatesEnabled(False)
+        try:
+            for g in page_groups:
+                key = (g["kind"], g["record_id"])
+                self.body.addWidget(DistributionGroupCard(
+                    g, expanded=key in keep, on_change=self.refresh,
+                    view_as=bool(data.get("view_as")), notes=notes_map.get(key, []),
+                ))
+            if len(groups) > self.limit:
+                self.body.addWidget(make_button(f"عرض المزيد ({len(groups) - self.limit})", self._more, "gray"))
+            self.body.addStretch(1)
+            if theme.is_dark() and self.scroll.widget() is not None:
+                theme.retheme_widget_tree(self.scroll.widget())
+        finally:
+            self.scroll.setUpdatesEnabled(True)
         QTimer.singleShot(0, self, lambda: self.scroll.verticalScrollBar().setValue(pos))
 
     @safe

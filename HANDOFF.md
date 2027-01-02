@@ -87,6 +87,12 @@
 
 - دعم فتح البرنامج وتسجيل الدخول والتعديل من أي جهاز على السيرفر مهما كانت صلاحياته (`app/migrations.py` و`app/database.py` و`app/services.py` و`app/ui.py` و`create_shortcut.ps1`): (1) فحص قراءة فقط `migrations.is_up_to_date(DB_PATH)` لتخطّي الترحيل/الـ DDL عند الفتح طالما القاعدة محدّثة؛ (2) تحويل كتابة `logs` و`ui_state` تلقائيًا إلى `%LOCALAPPDATA%\CorrespondenceSystem\` على جهاز المستخدم إذا كان مجلد السيرفر Read-Only؛ (3) استخدام `PRAGMA journal_mode = PERSIST` على مسار الشبكة (`STORAGE_IS_NETWORK`) وحماية `_NetworkLock` عند منع `unlink()` حتى يعمل التعديل والحفظ للأجهزة التي تملك قراءة وكتابة بدون صلاحية حذف (Delete) تمامًا مثل Word؛ (4) التعامل المرن مع `PermissionError`/`readonly database` في `authenticate()` و`session_start`/`session_ping`/`session_end`.
 
+- إصلاح أخطاء الصلاحيات القليلة عند الفتح والبحث الذكي + مهلة الخمول 4 ساعات + تسريع التوزيعات الإلكترونية (`app/services.py` و`app/distribution.py` و`app/dist_notes.py` و`app/ui.py` و`app/ui_distribution.py`):
+  1. **منع رسائل الخطأ غير المتوقع (`application.log`) على أجهزة القراءة فقط:** حماية تسجيل الفتح وتأكيد الاطلاع التلقائي (`note_opened`, `record_commander_view`, `open_and_confirm`, `_after_ui_attachment_open`, `RecordFilesDialog._open`) وحماية `chosen.resolve()` في البحث الذكي عن المفقودات، مع عرض رسالة صلاحيات عربية واضحة في `@safe` بدل رسالة الخطأ العامة.
+  2. **تعديل مهلة خمول الشاشة الافتراضية إلى 4 ساعات (240 دقيقة):** تحديث `IDLE_LOCK_OPTIONS` و`get_idle_lock_minutes()` (مع خيارات ساعتين و4 ساعات و8 ساعات).
+  3. **تسريع فتح صفحة التوزيعات الإلكترونية:** إلغاء استعلامات N+1 عبر دالة الدفعة الواحدة `dist_notes.visible_notes_for_records(...)` بدل استعلام مستقل لكل بطاقة، وتأجيل بناء `notes_box` حتى الضغط على زر «الملاحظات»، وتقليل حجم الدفعة الافتراضية (`PAGE`) من 40 إلى 20 مع تجميد إعادة الرسم (`setUpdatesEnabled(False)`) أثناء بناء البطاقات.
+
+
 
 
 

@@ -393,6 +393,28 @@ def visible_notes_for_record(kind: str, record_id: int, honor_view_as: bool = Fa
         return _build_note_views(s, notes, me, honor_view_as=honor_view_as)
 
 
+def visible_notes_for_records(keys: list[tuple[str, int]], honor_view_as: bool = False) -> dict[tuple[str, int], list[dict]]:
+    """جلب ملاحظات مجموعة سجلات دفعة واحدة (استعلام واحد بدل N+1 على الشبكة SMB) وتجميعها حسب (kind, record_id)."""
+    me = require("view")
+    by_kind: dict[str, set[int]] = {}
+    for k, rid in keys:
+        if k in KINDS and rid is not None:
+            by_kind.setdefault(k, set()).add(int(rid))
+    if not by_kind:
+        return {}
+    from sqlalchemy import and_, or_
+    conds = [and_(DistNote.kind == k, DistNote.record_id.in_(list(ids))) for k, ids in by_kind.items()]
+    with Session() as s:
+        notes = list(s.scalars(select(DistNote).where(
+            DistNote.is_deleted.is_(False), or_(*conds)
+        ).order_by(DistNote.id)).all())
+        views = _build_note_views(s, notes, me, honor_view_as=honor_view_as)
+    grouped: dict[tuple[str, int], list[dict]] = {}
+    for v in views:
+        grouped.setdefault((v["kind"], v["record_id"]), []).append(v)
+    return grouped
+
+
 def acknowledge_note(note_id: int, comment: str = "") -> dict:
     """تأكيد الاطلاع والفهم على ملاحظة توزيع إلكتروني (للنسخة الحالية) مع إمكانية إضافة تعليق اختياري للمُرسِل.
     تأكيد حساب واحد تابع للفرع أو القسم أو العمل الإضافي يكفي لتأكيد المجموعة كلها مع حفظ الحساب الفعلي المؤكِّد فقط."""

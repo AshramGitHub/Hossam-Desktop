@@ -1852,13 +1852,25 @@ def note_opened(kind: str, record_id: int, attachment_name: str = "", *, record_
     me = security.current()
     if me is None:
         return
-    with Session() as s, s.begin():
-        if s.scalars(select(RecordOpen.id).where(RecordOpen.kind == kind, RecordOpen.record_id == record_id,
-                                                 RecordOpen.username == me.username)).first() is None:
-            s.add(RecordOpen(kind=kind, record_id=record_id, username=me.username))
+    try:
+        with Session() as s, s.begin():
+            if s.scalars(select(RecordOpen.id).where(RecordOpen.kind == kind, RecordOpen.record_id == record_id,
+                                                     RecordOpen.username == me.username)).first() is None:
+                s.add(RecordOpen(kind=kind, record_id=record_id, username=me.username))
+    except Exception as exc:
+        if "readonly" in str(exc).lower() or isinstance(exc, PermissionError):
+            log.warning("تعذّر تسجيل فتح السجل (صلاحيات القراءة فقط على السيرفر)")
+            return
+        raise
     if record_dist_open:
-        from . import distribution                       # استيراد متأخر: يسجّل حدث «فتح المرفق» لمن وُجّهت إليه توزيعة إلكترونية
-        distribution.note_open(kind, record_id, attachment_name)
+        try:
+            from . import distribution                       # استيراد متأخر: يسجّل حدث «فتح المرفق» لمن وُجّهت إليه توزيعة إلكترونية
+            distribution.note_open(kind, record_id, attachment_name)
+        except Exception as exc:
+            if "readonly" in str(exc).lower() or isinstance(exc, PermissionError):
+                log.warning("تعذّر تسجيل فتح التوزيعة (صلاحيات القراءة فقط على السيرفر)")
+            else:
+                raise
 
 
 # ---------------------------------------------------------------- Seen by CO (اطلاع القائد)
@@ -1891,16 +1903,21 @@ def record_commander_view(record_id: int, kind: str = "correspondence") -> bool:
     والسجل لم يُعلَّم من قبل. لا تفعل شيئًا لأي حساب آخر (ولو مديرًا)، ولا تغيّر سجلات الاطلاع القديمة. ترجع True لو سُجّل الاطلاع الآن."""
     me = require("view")
     R = _spec(kind)["record"]
-    with Session() as s, s.begin():
-        user = s.get(User, me.id)
-        if user is None or not user.is_active or not user.is_commander:
+    try:
+        with Session() as s, s.begin():
+            user = s.get(User, me.id)
+            if user is None or not user.is_active or not user.is_commander:
+                return False
+            rec = s.get(R, record_id)
+            if rec is None or rec.is_deleted or rec.seen_by_co:
+                return False
+            rec.seen_by_co, rec.seen_at, rec.seen_by = True, clock.now(), user.username
+            _audit(s, "seen", kind, rec.id, {"الرقم": rec.number, "العنوان": rec.title, "الطريقة": "فتح التفاصيل (القائد)"})
+            return True
+    except Exception as e:  # noqa: BLE001
+        if isinstance(e, PermissionError) or "readonly" in str(e).lower() or "read-only" in str(e).lower():
             return False
-        rec = s.get(R, record_id)
-        if rec is None or rec.is_deleted or rec.seen_by_co:
-            return False
-        rec.seen_by_co, rec.seen_at, rec.seen_by = True, clock.now(), user.username
-        _audit(s, "seen", kind, rec.id, {"الرقم": rec.number, "العنوان": rec.title, "الطريقة": "فتح التفاصيل (القائد)"})
-        return True
+        raise
 
 
 def unmark_seen(record_id: int, kind: str = "correspondence") -> None:
@@ -2677,11 +2694,12 @@ def restore_from_archive(path, password: str = "") -> dict:
 
 AUTO_BACKUP_KEEP_OPTIONS: tuple[int, ...] = (7, 14, 30)
 IDLE_LOCK_OPTIONS: tuple[tuple[int, str], ...] = (
-    (5, "بعد 5 دقائق"),
-    (10, "بعد 10 دقائق"),
-    (15, "بعد 15 دقيقة (موصى به)"),
+    (15, "بعد 15 دقيقة"),
     (30, "بعد 30 دقيقة"),
-    (60, "بعد 60 دقيقة"),
+    (60, "بعد ساعة"),
+    (120, "بعد ساعتين"),
+    (240, "بعد 4 ساعات (الافتراضي)"),
+    (480, "بعد 8 ساعات"),
     (0, "معطّل (لا يقفل تلقائيًا)"),
 )
 
@@ -2707,7 +2725,7 @@ def set_auto_backup_keep(keep: int) -> int:
 
 
 def get_idle_lock_minutes() -> int:
-    """مهلة قفل الشاشة التلقائي عند الخمول بالدقائق (الافتراضي 15 دقيقة؛ 0 = معطّل)."""
+    """مهلة قفل الشاشة التلقائي عند الخمول بالدقائق (الافتراضي 4 ساعات = 240 دقيقة؛ 0 = معطّل)."""
     env_val = os.environ.get("CORRESPONDENCE_SESSION_IDLE_MINUTES")
     if env_val is not None and str(env_val).strip() != "":
         try:
@@ -2716,12 +2734,12 @@ def get_idle_lock_minutes() -> int:
             pass
     raw = _settings_read().get("idle_lock_minutes")
     if raw is None:
-        return 15
+        return 240
     try:
         val = int(raw)
-        return val if val in {m for m, _ in IDLE_LOCK_OPTIONS} else 15
+        return val if val in {m for m, _ in IDLE_LOCK_OPTIONS} else 240
     except (TypeError, ValueError):
-        return 15
+        return 240
 
 
 def set_idle_lock_minutes(minutes: int) -> int:
@@ -3228,7 +3246,10 @@ def smart_relink_in_folder(search_folder: str | Path, *, to_relative: bool = Tru
         hits = index.get(base_name.lower(), [])
         chosen = _disambiguate_by_tail(raw, hits) if hits else None
         if chosen is not None:
-            found_str = str(chosen.resolve())
+            try:
+                found_str = str(chosen.resolve())
+            except OSError:
+                found_str = str(chosen)
             new_store, new_val = "", found_str
             if x["kind"] == "voyage":
                 if to_relative:

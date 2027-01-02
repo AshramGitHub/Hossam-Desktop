@@ -359,7 +359,18 @@ def safe(fn):
         except FileNotFoundError:
             log.exception("ملف غير موجود")
             QMessageBox.critical(self, "خطأ", "الملف غير موجود، ربما تم نقله أو حذفه.")
-        except Exception:
+        except PermissionError:
+            log.warning("صلاحية غير كافية في %s", fn.__name__)
+            QMessageBox.warning(self, "تنبيه صلاحيات السيرفر",
+                                "هذا الجهاز لا يملك صلاحية الكتابة/التعديل على هذا المجلد على السيرفر.\n"
+                                "يمكنك التصفح وفتح المرفقات بشكل طبيعي.")
+        except Exception as exc:
+            if "readonly" in str(exc).lower() or "read-only" in str(exc).lower():
+                log.warning("قاعدة البيانات للقراءة فقط في %s", fn.__name__)
+                QMessageBox.warning(self, "تنبيه صلاحيات السيرفر",
+                                    "هذا الجهاز يملك صلاحية قراءة فقط على قاعدة البيانات على السيرفر.\n"
+                                    "يمكنك التصفح وفتح المرفقات، ولا يمكن حفظ تعديلات من هذا الجهاز.")
+                return
             log.exception("خطأ غير متوقع في %s", fn.__name__)
             QMessageBox.critical(self, "خطأ", "حدث خطأ غير متوقع. تم تسجيل التفاصيل في ملف السجل (logs/application.log).")
     return wrapper
@@ -973,9 +984,15 @@ def _after_ui_attachment_open(widget, att) -> None:
     is_co = sv.is_current_commander()
     if not (is_co or sv.auto_confirm_dist_on_open()):
         return
-    seen_now = sv.record_commander_view(rid, kind) if is_co else False
-    from . import distribution
-    res = distribution.note_attachment_opened_ui(kind, rid, att.id)
+    try:
+        seen_now = sv.record_commander_view(rid, kind) if is_co else False
+        from . import distribution
+        res = distribution.note_attachment_opened_ui(kind, rid, att.id)
+    except Exception as exc:
+        if "readonly" in str(exc).lower() or isinstance(exc, PermissionError):
+            log.warning("تعذّر تسجيل التأكيد التلقائي بعد فتح المرفق (صلاحيات القراءة فقط)")
+            return
+        raise
     if res and res.get("confirmed"):
         cnt = res.get("total_count", 1)
         toast(widget, f"تم فتح جميع المرفقات ({cnt}) وتأكيد الاطلاع تلقائيًا" if cnt > 1 else "تم فتح المرفق وتأكيد الاطلاع تلقائيًا")
@@ -1072,7 +1089,12 @@ class RecordFilesDialog(QDialog):
             distribution.open_distribution_attachment(self.kind, self.record_id, att.id)
             sv.record_commander_view(self.record_id, self.kind)
             self._mark_opened(att)
-            res = distribution.note_attachment_opened_ui(self.kind, self.record_id, att.id)
+            res = None
+            try:
+                res = distribution.note_attachment_opened_ui(self.kind, self.record_id, att.id)
+            except Exception as e:  # noqa: BLE001
+                if not (isinstance(e, PermissionError) or "readonly" in str(e).lower() or "read-only" in str(e).lower()):
+                    raise
             if res and res.get("confirmed"):
                 cnt = res.get("total_count", 1)
                 toast(self, f"تم فتح جميع المرفقات ({cnt}) وتأكيد الاطلاع تلقائيًا" if cnt > 1 else "تم فتح المرفق وتأكيد الاطلاع تلقائيًا")
