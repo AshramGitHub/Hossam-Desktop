@@ -16,8 +16,9 @@ from .migrations import DIST_EVENTS_NO_UPDATE_SQL, LOG_NO_UPDATE_SQL
 from .security import AppError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session as OrmSession, mapped_column, relationship, sessionmaker
 
-# مجلد البرنامج (يعمل أيضًا بعد تحويله إلى EXE)
-BASE_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+# مجلد البرنامج (يعمل أيضًا بعد تحويله إلى EXE، ويدعم التشغيل من versions/<ver>/ عبر CORRESPONDENCE_APP_ROOT مع بقاء المسارات النسبية ثابتة)
+_EXE_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+BASE_DIR = Path(os.environ["CORRESPONDENCE_APP_ROOT"]) if os.environ.get("CORRESPONDENCE_APP_ROOT") else _EXE_DIR
 # CORRESPONDENCE_DATA_DIR: لتغيير مكان البيانات (يُستخدم في الاختبارات). الافتراضي: بجانب البرنامج.
 DATA_DIR = Path(os.environ["CORRESPONDENCE_DATA_DIR"]) if os.environ.get("CORRESPONDENCE_DATA_DIR") else BASE_DIR / "data"
 ATTACH_DIR = DATA_DIR / "attachments"
