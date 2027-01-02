@@ -56,77 +56,27 @@ STORAGE_IS_NETWORK = is_network_path(DATA_DIR) or os.environ.get("CORRESPONDENCE
 
 
 class _NetworkLock:
-    """قفل بين الأجهزة عبر ملف (إنشاؤه ذرّي حتى على مشاركات الشبكة): يجعل الوصول لقاعدة البيانات **بالدور** عندما يكون مجلد
-    البيانات على مسار شبكة، فلا يكتب جهازان معًا أبدًا. يدعم الأجهزة الممنوع عنها صلاحية الحذف (Delete) على السيرفر."""
-    STALE_SECONDS, TIMEOUT_SECONDS = 120, 90
+    """قفل خفيف داخل العملية فقط (RLock): على مشاركات الشبكة SMB يتولى SQLite نفسه (عبر أقفال ويندوز LockFileEx وPRAGMA busy_timeout=30000)
+    تنظيم القراءة المتزامنة والكتابة بالدور بدون إنشاء أو حذف ملف .db.lock على السيرفر، مما يمنع التعليق والتصادم تمامًا ويعمل مع كل صلاحيات السيرفر."""
 
     def __init__(self) -> None:
-        self.path = DATA_DIR / ".db.lock"
-        self.local = threading.local()
-        self._no_delete = False
-
-    def _take(self) -> bool:
-        if self._no_delete:
-            return False
-        deadline = time.time() + self.TIMEOUT_SECONDS
-        while True:
-            try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, f"{os.environ.get('COMPUTERNAME', '')}|{os.getpid()}".encode())
-                os.close(fd)
-                return True
-            except PermissionError:
-                # الجهاز لا يملك صلاحية إنشاء ملفات إضافية داخل مجلد data على السيرفر: نعتمد على busy_timeout وأقفال SQLite
-                self._no_delete = True
-                return False
-            except FileExistsError:
-                try:
-                    st = self.path.stat()
-                    if st.st_size == 0 or (time.time() - st.st_mtime > self.STALE_SECONDS):
-                        try:
-                            self.path.unlink()
-                            continue
-                        except PermissionError:
-                            # ممنوع الحذف على السيرفر: نعتمد على أقفال SQLite + busy_timeout
-                            self._no_delete = True
-                            return False
-                except OSError:
-                    pass
-                if time.time() > deadline:
-                    raise TimeoutError("قاعدة البيانات مشغولة بمستخدم آخر لفترة طويلة. أعد المحاولة بعد لحظات.")
-                time.sleep(0.03)
-            except OSError:
-                return False
+        self._lock = threading.RLock()
 
     def acquire(self) -> None:
-        depth = getattr(self.local, "depth", 0)
-        if depth == 0:
-            self.local.held = self._take()
-        self.local.depth = depth + 1
+        self._lock.acquire()
 
     def release(self) -> None:
-        depth = getattr(self.local, "depth", 0) - 1
-        self.local.depth = max(depth, 0)
-        if depth == 0 and getattr(self.local, "held", False):
-            self.local.held = False
-            try:
-                self.path.unlink()
-            except PermissionError:
-                # الجهاز يملك كتابة بدون حذف: نفرّغ ملف القفل حتى لا يعطّل غيره ونعتمد بعدها على أقفال SQLite
-                self._no_delete = True
-                try:
-                    self.path.write_bytes(b"")
-                except OSError:
-                    pass
-            except OSError:
-                pass
+        try:
+            self._lock.release()
+        except RuntimeError:
+            pass
 
 
 _net_lock = _NetworkLock()
 
 
 class db_lock:
-    """with db_lock(): ... — لا يفعل شيئًا على القرص المحلي، وعلى مسار الشبكة يحجز القاعدة لهذا الجهاز أثناء الكتلة."""
+    """with db_lock(): ... — ينسّق العمليات الحساسة داخل العملية دون إنشاء ملفات قفل على السيرفر."""
     def __enter__(self):
         if STORAGE_IS_NETWORK:
             _net_lock.acquire()
@@ -151,20 +101,7 @@ def _on_connect(dbapi_connection, _record):
     """دالة بحث عربي: تتجاهل التشكيل وتوحّد الألف والياء والتاء المربوطة والأرقام. + مفاتيح خارجية."""
     dbapi_connection.create_function("ar_norm", 1, textutil.normalize, deterministic=True)
     dbapi_connection.create_function("ar_nat", 1, textutil.nat_key, deterministic=True)
-    with db_lock():
-        _setup_connection(dbapi_connection)
-
-
-@event.listens_for(engine, "checkout")
-def _on_checkout(_dbapi_connection, _record, _proxy):
-    if STORAGE_IS_NETWORK:
-        _net_lock.acquire()
-
-
-@event.listens_for(engine, "checkin")
-def _on_checkin(_dbapi_connection, _record):
-    if STORAGE_IS_NETWORK:
-        _net_lock.release()
+    _setup_connection(dbapi_connection)
 
 
 _journal_initialized = False

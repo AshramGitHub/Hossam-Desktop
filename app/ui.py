@@ -364,12 +364,20 @@ def safe(fn):
             QMessageBox.warning(self, "تنبيه صلاحيات السيرفر",
                                 "هذا الجهاز لا يملك صلاحية الكتابة/التعديل على هذا المجلد على السيرفر.\n"
                                 "يمكنك التصفح وفتح المرفقات بشكل طبيعي.")
+        except TimeoutError:
+            log.warning("انشغال مؤقت في قاعدة البيانات في %s", fn.__name__)
+            QMessageBox.warning(self, "تنبيه", "قاعدة البيانات مشغولة لحظيًا بعملية أخرى على السيرفر. أعد المحاولة بعد ثوانٍ.")
         except Exception as exc:
-            if "readonly" in str(exc).lower() or "read-only" in str(exc).lower():
+            msg_l = str(exc).lower()
+            if "readonly" in msg_l or "read-only" in msg_l:
                 log.warning("قاعدة البيانات للقراءة فقط في %s", fn.__name__)
                 QMessageBox.warning(self, "تنبيه صلاحيات السيرفر",
                                     "هذا الجهاز يملك صلاحية قراءة فقط على قاعدة البيانات على السيرفر.\n"
                                     "يمكنك التصفح وفتح المرفقات، ولا يمكن حفظ تعديلات من هذا الجهاز.")
+                return
+            if "database is locked" in msg_l or "database is busy" in msg_l:
+                log.warning("انشغال مؤقت في قاعدة البيانات في %s", fn.__name__)
+                QMessageBox.warning(self, "تنبيه", "قاعدة البيانات مشغولة لحظيًا بعملية أخرى على السيرفر. أعد المحاولة بعد ثوانٍ.")
                 return
             log.exception("خطأ غير متوقع في %s", fn.__name__)
             QMessageBox.critical(self, "خطأ", "حدث خطأ غير متوقع. تم تسجيل التفاصيل في ملف السجل (logs/application.log).")

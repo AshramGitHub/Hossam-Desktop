@@ -50,6 +50,27 @@ def _install_crash_guards() -> None:
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc_value, exc_tb)
             return
+        msg_l = str(exc_value or "").lower()
+        if issubclass(exc_type, PermissionError) or "readonly" in msg_l or "read-only" in msg_l:
+            logging.getLogger(__name__).warning("صلاحية قراءة فقط في الواجهة: %s", exc_value)
+            try:
+                if QApplication.instance() is not None:
+                    QMessageBox.warning(
+                        None, "تنبيه صلاحيات السيرفر",
+                        "هذا الجهاز لا يملك صلاحية الكتابة/التعديل على هذا المجلد على السيرفر.\n"
+                        "يمكنك التصفح وفتح المرفقات بشكل طبيعي."
+                    )
+            except Exception:
+                pass
+            return
+        if issubclass(exc_type, TimeoutError) or "database is locked" in msg_l or "database is busy" in msg_l:
+            logging.getLogger(__name__).warning("انشغال مؤقت في قاعدة البيانات: %s", exc_value)
+            try:
+                if QApplication.instance() is not None:
+                    QMessageBox.warning(None, "تنبيه", "قاعدة البيانات مشغولة لحظيًا بعملية أخرى على السيرفر. أعد المحاولة بعد ثوانٍ.")
+            except Exception:
+                pass
+            return
         logging.getLogger(__name__).critical("خطأ غير معالج في الواجهة", exc_info=(exc_type, exc_value, exc_tb))
         try:
             if QApplication.instance() is not None:

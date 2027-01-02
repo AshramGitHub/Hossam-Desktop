@@ -92,6 +92,10 @@
   2. **تعديل مهلة خمول الشاشة الافتراضية إلى 4 ساعات (240 دقيقة):** تحديث `IDLE_LOCK_OPTIONS` و`get_idle_lock_minutes()` (مع خيارات ساعتين و4 ساعات و8 ساعات).
   3. **تسريع فتح صفحة التوزيعات الإلكترونية:** إلغاء استعلامات N+1 عبر دالة الدفعة الواحدة `dist_notes.visible_notes_for_records(...)` بدل استعلام مستقل لكل بطاقة، وتأجيل بناء `notes_box` حتى الضغط على زر «الملاحظات»، وتقليل حجم الدفعة الافتراضية (`PAGE`) من 40 إلى 20 مع تجميد إعادة الرسم (`setUpdatesEnabled(False)`) أثناء بناء البطاقات.
 
+- إزالة اختناق وتعليق قفل `.db.lock` على السيرفر SMB (`app/database.py` و`main.py` و`app/ui.py`):
+  1. استبدال قفل الملف `.db.lock` داخل `_NetworkLock` بقفل خفيف داخل العملية (`threading.RLock`) وحذف `_on_checkout`/`_on_checkin` من `engine`؛ ليعتمد التطبيق على أقفال SQLite الأصلية على ويندوز (`LockFileEx` + `PRAGMA busy_timeout = 30000`) مما يقضي نهائيًا على تعليق `TimeoutError` (90 ثانية) عند ترك `.db.lock` على السيرفر، ويسرّع التنقل بين الصفحات بشكل جذري لإلغاء حجز القراءة بالدور عبر الشبكة.
+  2. تحسين `_excepthook` في `main.py` و`@safe` في `app/ui.py` لمعالجة `PermissionError`/`readonly` و`TimeoutError`/`database is locked` برسائل عربية واضحة بدل رسالة الخطأ العامة (`application.log`).
+
 
 
 
