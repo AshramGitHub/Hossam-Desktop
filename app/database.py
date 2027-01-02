@@ -57,14 +57,17 @@ STORAGE_IS_NETWORK = is_network_path(DATA_DIR) or os.environ.get("CORRESPONDENCE
 
 class _NetworkLock:
     """قفل بين الأجهزة عبر ملف (إنشاؤه ذرّي حتى على مشاركات الشبكة): يجعل الوصول لقاعدة البيانات **بالدور** عندما يكون مجلد
-    البيانات على مسار شبكة، فلا يكتب جهازان معًا أبدًا. يُعاد دخوله داخل نفس الخيط، ويُكسر القفل المتروك بعد 120 ثانية."""
+    البيانات على مسار شبكة، فلا يكتب جهازان معًا أبدًا. يدعم الأجهزة الممنوع عنها صلاحية الحذف (Delete) على السيرفر."""
     STALE_SECONDS, TIMEOUT_SECONDS = 120, 90
 
     def __init__(self) -> None:
         self.path = DATA_DIR / ".db.lock"
         self.local = threading.local()
+        self._no_delete = False
 
     def _take(self) -> bool:
+        if self._no_delete:
+            return False
         deadline = time.time() + self.TIMEOUT_SECONDS
         while True:
             try:
@@ -73,13 +76,20 @@ class _NetworkLock:
                 os.close(fd)
                 return True
             except PermissionError:
-                # الجهاز لا يملك صلاحية إنشاء/حذف ملفات إضافية داخل مجلد data على السيرفر: نعتمد على busy_timeout وأقفال SQLite
+                # الجهاز لا يملك صلاحية إنشاء ملفات إضافية داخل مجلد data على السيرفر: نعتمد على busy_timeout وأقفال SQLite
+                self._no_delete = True
                 return False
             except FileExistsError:
                 try:
-                    if time.time() - self.path.stat().st_mtime > self.STALE_SECONDS:
-                        self.path.unlink()
-                        continue
+                    st = self.path.stat()
+                    if st.st_size == 0 or (time.time() - st.st_mtime > self.STALE_SECONDS):
+                        try:
+                            self.path.unlink()
+                            continue
+                        except PermissionError:
+                            # ممنوع الحذف على السيرفر: نعتمد على أقفال SQLite + busy_timeout
+                            self._no_delete = True
+                            return False
                 except OSError:
                     pass
                 if time.time() > deadline:
@@ -101,6 +111,13 @@ class _NetworkLock:
             self.local.held = False
             try:
                 self.path.unlink()
+            except PermissionError:
+                # الجهاز يملك كتابة بدون حذف: نفرّغ ملف القفل حتى لا يعطّل غيره ونعتمد بعدها على أقفال SQLite
+                self._no_delete = True
+                try:
+                    self.path.write_bytes(b"")
+                except OSError:
+                    pass
             except OSError:
                 pass
 
@@ -160,10 +177,8 @@ def _setup_connection(dbapi_connection) -> None:
     cur.execute("PRAGMA cache_size = -32000")           # كاش 32 ميجابايت في الذاكرة لتسريع الاستعلامات
     cur.execute("PRAGMA temp_store = MEMORY")           # الجداول المؤقتة والفرز في الذاكرة بدل القرص/الشبكة
     try:
-        if STORAGE_IS_NETWORK:                               # مسار شبكة: ضبط journal_mode مرة واحدة فقط (محفوظ في ترويسة القاعدة) لتجنب ضرب الشبكة في كل اتصال
-            if not _journal_initialized:
-                cur.execute("PRAGMA journal_mode = DELETE")
-                _journal_initialized = True
+        if STORAGE_IS_NETWORK:                               # مسار شبكة: PERSIST لكل اتصال فلا يحذف ملف الـ journal أبدًا (يعمل التعديل حتى بدون صلاحية Delete)
+            cur.execute("PRAGMA journal_mode = PERSIST")
             cur.execute("PRAGMA synchronous = FULL")
         else:                                                # قرص محلي: WAL يسمح بقراءة وكتابة متزامنة من عدة نوافذ/جلسات
             if not _journal_initialized:
