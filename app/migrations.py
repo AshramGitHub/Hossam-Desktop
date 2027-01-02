@@ -619,6 +619,28 @@ def run(db_path: Path, backup_dir: Path) -> Path | None:
         conn.close()
 
 
+def is_up_to_date(db_path: Path) -> bool:
+    """فحص قراءة فقط (بدون أي كتابة على السيرفر): هل القاعدة موجودة ومُرحَّلة بالفعل لآخر إصدار؟"""
+    if not db_path.exists():
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=15)
+    except Exception:
+        try:
+            conn = sqlite3.connect(db_path, timeout=15)
+        except Exception:
+            return False
+    try:
+        ver = conn.execute("PRAGMA user_version").fetchone()[0]
+        return ver >= LATEST and _has_table(conn, "correspondence") and _has_table(conn, "audit_chain")
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def stamp(db_path: Path) -> None:
     """بعد إنشاء الجداول لأول مرة: تسجيل رقم النسخة الحالية."""
     conn = sqlite3.connect(db_path, isolation_level=None, timeout=30)

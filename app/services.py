@@ -61,26 +61,57 @@ PERSON_KINDS = ("person", "voyage_crew")
 POOLS_OF = {"person": ("main", "both"), "voyage_crew": ("voyage", "both")}
 
 
+def _fallback_local_dir(sub: str) -> Path:
+    import tempfile
+    base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CorrespondenceSystem" / sub
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        base = Path(tempfile.gettempdir()) / "CorrespondenceSystem" / sub
+        base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
 def init_app() -> None:
-    """إنشاء المجلدات وقاعدة البيانات والجداول (مع ترحيل آمن للقاعدة القديمة)."""
+    """إنشاء المجلدات وقاعدة البيانات والجداول (مع ترحيل آمن، ودعم كامل للأجهزة ذات الصلاحيات المحدودة على السيرفر)."""
     for folder in (BACKUP_DIR, EXPORT_DIR, LOG_DIR):
-        folder.mkdir(parents=True, exist_ok=True)
+        if not folder.exists():
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
     try:
         who = "".join(c for c in getpass.getuser() if c.isalnum() or c in "-_") or "user"
     except Exception:
         who = "user"
-    logging.basicConfig(filename=LOG_DIR / f"application_{who}.log", level=logging.INFO, encoding="utf-8",
-                        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")      # سجل لكل مستخدم ويندوز (تعدد الجلسات)
+    # إذا كان مجلد البرنامج/السجلات على السيرفر محميًا بصلاحيات أقل (Read-Only)، نكتب ملف السجل محليًا على جهاز المستخدم
+    log_file = LOG_DIR / f"application_{who}.log"
+    try:
+        logging.basicConfig(filename=log_file, level=logging.INFO, encoding="utf-8",
+                            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    except OSError:
+        try:
+            local_log = _fallback_local_dir("logs") / f"application_{who}.log"
+            logging.basicConfig(filename=local_log, level=logging.INFO, encoding="utf-8",
+                                format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+        except OSError:
+            logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     logging.raiseExceptions = False
-    with db_lock():
-        migrations.run(DB_PATH, BACKUP_DIR)  # نسخة احتياطية موثّقة ثم ترحيل (أو تراجع كامل عند الفشل)
-        Base.metadata.create_all(engine)
-        migrations.stamp(DB_PATH)
-    from . import crypto_utils
-    crypto_utils.ensure_audit_chain_table()
-    astore.try_config()                        # ينشئ storage.json بالقيم المثال لو غير موجود (ولا يمنع التشغيل لو غير صالح)
-    from . import visits                       # توصيفات الزيارة الأساسية (تُزرع مرة واحدة لو القائمة فارغة)
-    visits.seed_defaults()
+
+    # على السيرفر: إذا كانت القاعدة موجودة ومُرحَّلة بالفعل لآخر إصدار، نتخطى عمليات الكتابة/الترحيل لتعمل الأجهزة محدودة الصلاحيات فورًا
+    if not migrations.is_up_to_date(DB_PATH):
+        with db_lock():
+            migrations.run(DB_PATH, BACKUP_DIR)  # نسخة احتياطية موثّقة ثم ترحيل (أو تراجع كامل عند الفشل)
+            Base.metadata.create_all(engine)
+            migrations.stamp(DB_PATH)
+        from . import crypto_utils
+        crypto_utils.ensure_audit_chain_table()
+        from . import visits                       # توصيفات الزيارة الأساسية (تُزرع مرة واحدة لو القائمة فارغة)
+        visits.seed_defaults()
+    try:
+        astore.try_config()                        # ينشئ storage.json بالقيم المثال لو غير موجود (ولا يمنع التشغيل لو مجلد البرنامج Read-Only)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- سجل العمليات

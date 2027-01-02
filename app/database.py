@@ -29,7 +29,11 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 STORAGE_CONFIG_PATH = (DATA_DIR.parent / "storage.json") if os.environ.get("CORRESPONDENCE_DATA_DIR") else BASE_DIR / "storage.json"
 DB_PATH = DATA_DIR / "correspondence.db"
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+if not DATA_DIR.exists():
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
 
 
 def is_network_path(path: Path) -> bool:
@@ -59,14 +63,17 @@ class _NetworkLock:
         self.path = DATA_DIR / ".db.lock"
         self.local = threading.local()
 
-    def _take(self) -> None:
+    def _take(self) -> bool:
         deadline = time.time() + self.TIMEOUT_SECONDS
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.write(fd, f"{os.environ.get('COMPUTERNAME', '')}|{os.getpid()}".encode())
                 os.close(fd)
-                return
+                return True
+            except PermissionError:
+                # الجهاز لا يملك صلاحية إنشاء/حذف ملفات إضافية داخل مجلد data على السيرفر: نعتمد على busy_timeout وأقفال SQLite
+                return False
             except FileExistsError:
                 try:
                     if time.time() - self.path.stat().st_mtime > self.STALE_SECONDS:
@@ -77,17 +84,20 @@ class _NetworkLock:
                 if time.time() > deadline:
                     raise TimeoutError("قاعدة البيانات مشغولة بمستخدم آخر لفترة طويلة. أعد المحاولة بعد لحظات.")
                 time.sleep(0.03)
+            except OSError:
+                return False
 
     def acquire(self) -> None:
         depth = getattr(self.local, "depth", 0)
         if depth == 0:
-            self._take()
+            self.local.held = self._take()
         self.local.depth = depth + 1
 
     def release(self) -> None:
         depth = getattr(self.local, "depth", 0) - 1
         self.local.depth = max(depth, 0)
-        if depth == 0:
+        if depth == 0 and getattr(self.local, "held", False):
+            self.local.held = False
             try:
                 self.path.unlink()
             except OSError:
@@ -148,17 +158,21 @@ def _setup_connection(dbapi_connection) -> None:
     cur.execute("PRAGMA busy_timeout = 30000")          # الانتظار عند انشغال القاعدة بدل خطأ «database is locked»
     cur.execute("PRAGMA cache_size = -32000")           # كاش 32 ميجابايت في الذاكرة لتسريع الاستعلامات
     cur.execute("PRAGMA temp_store = MEMORY")           # الجداول المؤقتة والفرز في الذاكرة بدل القرص/الشبكة
-    if STORAGE_IS_NETWORK:                               # مسار شبكة: ضبط journal_mode مرة واحدة فقط (محفوظ في ترويسة القاعدة) لتجنب ضرب الشبكة في كل اتصال
-        if not _journal_initialized:
-            cur.execute("PRAGMA journal_mode = DELETE")
-            _journal_initialized = True
-        cur.execute("PRAGMA synchronous = FULL")
-    else:                                                # قرص محلي: WAL يسمح بقراءة وكتابة متزامنة من عدة نوافذ/جلسات
-        if not _journal_initialized:
-            cur.execute("PRAGMA journal_mode = WAL")
-            _journal_initialized = True
-        cur.execute("PRAGMA synchronous = NORMAL")
-        cur.execute("PRAGMA wal_autocheckpoint = 1000")
+    try:
+        if STORAGE_IS_NETWORK:                               # مسار شبكة: ضبط journal_mode مرة واحدة فقط (محفوظ في ترويسة القاعدة) لتجنب ضرب الشبكة في كل اتصال
+            if not _journal_initialized:
+                cur.execute("PRAGMA journal_mode = DELETE")
+                _journal_initialized = True
+            cur.execute("PRAGMA synchronous = FULL")
+        else:                                                # قرص محلي: WAL يسمح بقراءة وكتابة متزامنة من عدة نوافذ/جلسات
+            if not _journal_initialized:
+                cur.execute("PRAGMA journal_mode = WAL")
+                _journal_initialized = True
+            cur.execute("PRAGMA synchronous = NORMAL")
+            cur.execute("PRAGMA wal_autocheckpoint = 1000")
+    except Exception:
+        # في حال كان الجهاز يملك صلاحية قراءة فقط على القاعدة أو لا يسمح بتعديل ترويسة الـ journal: نكمل الاتصال بأمان
+        _journal_initialized = True
     cur.close()
 
 

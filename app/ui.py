@@ -2918,16 +2918,29 @@ def rich_tip(*blocks: str) -> str:
 
 
 def _ui_state_path() -> Path:
-    """تفضيلات الواجهة لكل مستخدم ويندوز على حدة (data/ui_state/<مستخدم>.json) كي لا تتداخل مع غيره على نفس السيرفر."""
-    import getpass
+    """تفضيلات الواجهة لكل مستخدم ويندوز على حدة؛ ولو كان مجلد البيانات على السيرفر مقيد الصلاحيات تُحفظ محليًا على جهاز المستخدم."""
+    import getpass, tempfile
     from .database import DATA_DIR
     try:
         who = "".join(c for c in getpass.getuser() if c.isalnum() or c in "-_") or "user"
     except Exception:
         who = "user"
     folder = DATA_DIR / "ui_state"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{who}.json"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / f"{who}.json"
+        if probe.exists() and not os.access(probe, os.W_OK):
+            raise PermissionError("ui_state file read-only")
+        if not os.access(folder, os.W_OK):
+            raise PermissionError("ui_state dir read-only")
+        return probe
+    except OSError:
+        local = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CorrespondenceSystem" / "ui_state"
+        try:
+            local.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            local = Path(tempfile.gettempdir())
+        return local / f"{who}.json"
 
 
 def _state_get(section: str, key: str, default):

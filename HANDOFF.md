@@ -85,6 +85,8 @@
 
 - حل جذري للاج وإعادة التحميل المتكررة على السيرفر المشترك SMB (`app/database.py` و`app/services.py` و`app/ui.py`): (1) فصل بصمة تغيّر البيانات الحقيقية عبر ملف علامة خفيف `.data_rev` + `suppress_sig_bump()` حول `session_start`/`session_ping`/`session_end` حتى لا تُفرّغ نبضات الأجهزة المتصلة كاش الصفحات (`_page_sigs`) وتجبر البرنامج على إعادة التحميل كل 15 ثانية؛ (2) نقل `_ping()` و9 استعلامات `_update_badges()` بالكامل إلى خيوط خلفية (`daemon threads`) مع إشارة `_badges_ready` لإلغاء تجميد الواجهة نهائيًا (~`3.8ms` على خيط الواجهة).
 
+- دعم فتح البرنامج من الأجهزة ذات الصلاحيات المقيدة على السيرفر (`app/migrations.py` و`app/database.py` و`app/services.py` و`app/ui.py`): (1) إضافة فحص قراءة فقط `migrations.is_up_to_date(DB_PATH)` لتخطّي عمليات الكتابة/الترحيل/الـ DDL عند الفتح طالما القاعدة محدّثة؛ (2) تحويل كتابة ملفات `logs` و`ui_state` تلقائيًا إلى `%LOCALAPPDATA%\CorrespondenceSystem\` على جهاز المستخدم إذا كان مجلد البرنامج على السيرفر Read-Only؛ (3) التعامل المرن مع `PermissionError` في `_NetworkLock` و`DATA_DIR.mkdir` و`PRAGMA journal_mode` و`astore.try_config()` دون تعطيل التشغيل.
+
 
 
 
