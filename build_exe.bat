@@ -65,9 +65,6 @@ if errorlevel 1 (
   exit /b 1
 )
 
-copy /y "Start_Program.vbs" "dist\CorrespondenceSystem\" >nul
-copy /y "Install_Update_To_Server.bat" "dist\CorrespondenceSystem\" >nul
-if exist "app\resources\app.ico" copy /y "app\resources\app.ico" "dist\CorrespondenceSystem\app.ico" >nul
 copy /y "create_shortcut.bat" "dist\CorrespondenceSystem\" >nul
 copy /y "create_shortcut.ps1" "dist\CorrespondenceSystem\" >nul
 copy /y "PORTABLE_README.txt" "dist\CorrespondenceSystem\" >nul
@@ -75,10 +72,11 @@ if exist "دليل_المستخدم.md" copy /y "دليل_المستخدم.md" "
 
 echo.
 echo ============================================
-echo   BUILD DONE!
-echo   - Offline Server (USB): Copy dist\CorrespondenceSystem to USB,
-echo     then on the Server double-click Install_Update_To_Server.bat
-echo     (works even while other users have the program open!).
+echo   DONE!
+echo   A folder named CorrespondenceSystem will open now.
+echo   Copy that whole folder to any computer.
+echo   Then double-click CorrespondenceSystem.exe inside it,
+echo   or run create_shortcut.bat ONCE to get a desktop icon.
 echo ============================================
 explorer "dist\CorrespondenceSystem"
 pause

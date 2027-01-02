@@ -257,28 +257,39 @@ def authenticate(username: str, password: str, *, enforce_lockout: bool = False)
         if entry and entry.get("until", 0.0) > now_ts:
             rem = max(1, int((entry["until"] - now_ts + 59) // 60))
             return False, f"تم قفل تسجيل الدخول مؤقتًا لكثرة المحاولات الفاشلة. أعد المحاولة بعد {rem} دقيقة."
-    with Session() as s, s.begin():
+    with Session() as s:
         user = s.scalars(select(User).where(func.lower(User.username) == key)).first()
-        if user is None or not user.is_active or not security.verify_password(password, user.password_hash):
-            _audit(s, "login_failed", "user", user.id if user else None, {"المستخدم": username[:60]},
-                   user=CurrentUser(user.id, user.username, "", user.role) if user else None)
-            if enforce_lockout and key:
-                entry = _LOGIN_LOCKOUTS.get(key) or {"count": 0, "until": 0.0}
-                if entry.get("until", 0.0) <= now_ts and entry.get("count", 0) >= _desktop_max_attempts():
-                    entry = {"count": 0, "until": 0.0}
-                entry["count"] = int(entry.get("count", 0)) + 1
-                if entry["count"] >= _desktop_max_attempts():
-                    entry["until"] = now_ts + _desktop_lockout_seconds()
-                    _LOGIN_LOCKOUTS[key] = entry
-                    mins = max(1, _desktop_lockout_seconds() // 60)
-                    return False, f"تم قفل تسجيل الدخول مؤقتًا لمدة {mins} دقيقة بعد عدة محاولات فاشلة."
-                _LOGIN_LOCKOUTS[key] = entry
-            return False, failed
+    if user is None or not user.is_active or not security.verify_password(password, user.password_hash):
+        try:
+            with Session() as s, s.begin():
+                _audit(s, "login_failed", "user", user.id if user else None, {"المستخدم": username[:60]},
+                       user=CurrentUser(user.id, user.username, "", user.role) if user else None)
+        except Exception:
+            pass
         if enforce_lockout and key:
-            _LOGIN_LOCKOUTS.pop(key, None)
-        user.last_login = clock.now()
-        security.login(CurrentUser(user.id, user.username, user.full_name, user.role, user.person_id, user.branch_id))
-        _audit(s, "login", "user", user.id)
+            entry = _LOGIN_LOCKOUTS.get(key) or {"count": 0, "until": 0.0}
+            if entry.get("until", 0.0) <= now_ts and entry.get("count", 0) >= _desktop_max_attempts():
+                entry = {"count": 0, "until": 0.0}
+            entry["count"] = int(entry.get("count", 0)) + 1
+            if entry["count"] >= _desktop_max_attempts():
+                entry["until"] = now_ts + _desktop_lockout_seconds()
+                _LOGIN_LOCKOUTS[key] = entry
+                mins = max(1, _desktop_lockout_seconds() // 60)
+                return False, f"تم قفل تسجيل الدخول مؤقتًا لمدة {mins} دقيقة بعد عدة محاولات فاشلة."
+            _LOGIN_LOCKOUTS[key] = entry
+        return False, failed
+    if enforce_lockout and key:
+        _LOGIN_LOCKOUTS.pop(key, None)
+    security.login(CurrentUser(user.id, user.username, user.full_name, user.role, user.person_id, user.branch_id))
+    try:
+        with Session() as s, s.begin():
+            db_u = s.get(User, user.id)
+            if db_u is not None:
+                db_u.last_login = clock.now()
+            _audit(s, "login", "user", user.id)
+    except Exception:
+        # في حال كان الجهاز يملك صلاحية قراءة فقط على ملف القاعدة على السيرفر: نكمل تسجيل الدخول للتصفح دون تعطل
+        log.warning("تعذّر تسجيل وقت الدخول في القاعدة (قد تكون صلاحيات السيرفر للقراءة فقط)")
     return True, ""
 
 
@@ -2275,14 +2286,17 @@ SESSION_TIMEOUT_SECONDS = 150          # الجلسة التي لم تُحدَّ
 
 
 def session_start() -> None:
-    """يسجّل أن هذا المستخدم فتح البرنامج الآن (يُحدَّث دوريًا في الخلفية دون إبطال كاش الصفحات)."""
+    """يسجّل أن هذا المستخدم فتح البرنامج الآن (يُحدَّث دوريًا في الخلفية دون إبطال كاش الصفحات، ولا يمنع الدخول لو القاعدة Read-Only)."""
     from . import database as _db
     me = security.current()
     token = uuid.uuid4().hex
-    with _db.suppress_sig_bump(), Session() as s, s.begin():
-        s.query(AppSession).filter(AppSession.last_seen < clock.now() - timedelta(days=1)).delete()   # جلسات قديمة منسية
-        s.add(AppSession(token=token, username=me.username if me else "", host=socket.gethostname(), pid=os.getpid()))
-    _SESSION["token"] = token
+    try:
+        with _db.suppress_sig_bump(), Session() as s, s.begin():
+            s.query(AppSession).filter(AppSession.last_seen < clock.now() - timedelta(days=1)).delete()   # جلسات قديمة منسية
+            s.add(AppSession(token=token, username=me.username if me else "", host=socket.gethostname(), pid=os.getpid()))
+        _SESSION["token"] = token
+    except Exception:
+        _SESSION["token"] = None
 
 
 def session_ping() -> None:
@@ -2290,21 +2304,27 @@ def session_ping() -> None:
     token = _SESSION["token"]
     if not token:
         return
-    with _db.suppress_sig_bump(), Session() as s, s.begin():
-        row = s.scalars(select(AppSession).where(AppSession.token == token)).first()
-        if row is None:                       # مثلًا بعد استعادة نسخة احتياطية: نعيد التسجيل
-            me = security.current()
-            s.add(AppSession(token=token, username=me.username if me else "", host=socket.gethostname(), pid=os.getpid()))
-        else:
-            row.last_seen = clock.now()
+    try:
+        with _db.suppress_sig_bump(), Session() as s, s.begin():
+            row = s.scalars(select(AppSession).where(AppSession.token == token)).first()
+            if row is None:                       # مثلًا بعد استعادة نسخة احتياطية: نعيد التسجيل
+                me = security.current()
+                s.add(AppSession(token=token, username=me.username if me else "", host=socket.gethostname(), pid=os.getpid()))
+            else:
+                row.last_seen = clock.now()
+    except Exception:
+        pass
 
 
 def session_end() -> None:
     from . import database as _db
     token, _SESSION["token"] = _SESSION["token"], None
     if token:
-        with _db.suppress_sig_bump(), Session() as s, s.begin():
-            s.query(AppSession).filter(AppSession.token == token).delete()
+        try:
+            with _db.suppress_sig_bump(), Session() as s, s.begin():
+                s.query(AppSession).filter(AppSession.token == token).delete()
+        except Exception:
+            pass
 
 
 def active_sessions(include_me: bool = True) -> list[AppSession]:
